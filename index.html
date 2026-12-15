@@ -1,0 +1,2717 @@
+<!--
+================================================================================
+ AI 吃豆人算法战斗平台 · 使用说明
+================================================================================
+【怎么用】
+  1. 双击本文件，用 Chrome / Edge 浏览器打开（无需安装任何东西，无需联网）。
+     页面分成两页，用顶部的标签切换：① 算法设计（设计算法、粘贴代码）；② 对局与排行榜（看对局、看榜单）。
+     网址后面加 #arena 可以直接打开第 ② 页，加 #design 打开第 ① 页。
+  2. 在"第一步"里设计算法：点一个【性格预设】或拖动滑块、选择下拉框、勾选规则，
+     也可以切换到"自己写一句话"用大白话描述。选项会自动翻译成一段"算法设定"。
+  3. 第一次使用：点击【复制完整提示词】，粘贴给任意大模型，让它帮你写算法。
+     提示词最上方是"学生填写区"（只有这块是你的），下面是固定说明（不要改）。
+     之后想调整算法：改选项，点击【只复制"学生填写区"】，发到同一个 AI 对话里即可。
+  4. 把 AI 返回的 getNextDirection 函数代码粘贴到"算法操作区"的代码框。
+  5. 点击【运行测试】观看对局，下方"运行日志"会打印每一步决策。
+  6. 输入算法名称，点击【提交到排行榜】。平台自动运行 5 局，取最高分上榜。
+
+【文件结构】（所有代码都在这一个文件里）
+  - 样式块（style）             页面样式
+  - 脚本块（id="engine"）       游戏引擎：固定地图、幽灵策略、计分规则、示例算法
+  - 脚本块（id="ui"）           页面逻辑：沙箱、渲染、日志、排行榜、弹窗
+
+【固定规则（学生不可修改）】
+  - 地图：21 列 × 19 行固定网格
+  - 幽灵：A 追击 / B 巡逻 / C 随机，策略写死在 GameEngine 中
+  - 得分：普通豆 +10，能量豆 +50，吃掉眩晕幽灵 +200；被幽灵抓到本局立即结束
+  - 步数上限：300 步；提交评测时运行 5 局取最高分
+
+【排行榜】
+  - 默认保存在浏览器 localStorage（仅本机本浏览器可见）。
+  - 如需改为后端接口实现跨设备榜单：把 CONFIG.USE_BACKEND 改为 true，
+    并按"排行榜存储"一节的注释填写接口地址即可。
+
+【排错】
+  - 算法报错：平台会捕获异常并弹窗提示，不会卡死页面；死循环会被超时机制终止。
+  - 想清空排行榜：点击排行榜面板下方的【清空榜单】。
+================================================================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 吃豆人算法战斗平台</title>
+<style>
+/* ================= 基础变量：清爽 + 科技感 ================= */
+:root {
+  --bg: #f3f6fc;
+  --card: #ffffff;
+  --ink: #16213c;
+  --muted: #5a6a8c;
+  --line: #dfe6f3;
+  --primary: #4657ea;
+  --accent: #0aa8e0;
+  --danger: #e5484d;
+  --ok: #16a34a;
+  --warn: #f59e0b;
+  --radius: 14px;
+  --shadow: 0 8px 28px rgba(30, 45, 100, 0.08);
+  --mono: Consolas, "Courier New", "Courier", monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  background:
+    radial-gradient(1200px 500px at 85% -10%, rgba(10, 168, 224, 0.14), transparent 60%),
+    radial-gradient(900px 500px at -10% 0%, rgba(70, 87, 234, 0.14), transparent 60%),
+    var(--bg);
+  min-height: 100vh;
+}
+
+button, input, select, textarea { font-family: inherit; font-size: inherit; }
+
+/* ================= 顶栏 ================= */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 28px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+
+.brand-logo {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--primary), var(--accent));
+  display: grid;
+  place-items: center;
+  box-shadow: 0 6px 16px rgba(70, 87, 234, 0.35);
+}
+.brand-logo::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ffe14d;
+  clip-path: polygon(0 0, 100% 0, 50% 50%, 100% 100%, 0 100%);
+}
+
+.brand h1 { margin: 0; font-size: 22px; letter-spacing: 0.5px; line-height: 1.3; }
+.brand p { margin: 0; color: var(--muted); font-size: 13px; }
+
+.topbar-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+
+/* ================= 按钮 ================= */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s, background 0.12s;
+  white-space: nowrap;
+}
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: linear-gradient(135deg, var(--primary), var(--accent)); color: #fff; box-shadow: 0 4px 14px rgba(70, 87, 234, 0.3); }
+.btn-outline { background: #fff; border-color: #c7d2ea; color: var(--ink); }
+.btn-outline:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.btn-danger { background: #fff; border-color: #f3b7ba; color: var(--danger); }
+.btn-danger:hover:not(:disabled) { background: #fff1f1; }
+.btn-sm { padding: 6px 12px; font-size: 13px; }
+.btn-lg { padding: 11px 20px; font-size: 15px; }
+
+/* ================= 页面布局：5 大区域 ================= */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(380px, 1fr);
+  gap: 20px;
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 20px 24px 32px;
+}
+.col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 18px 20px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.card-head h2 {
+  margin: 0;
+  font-size: 17px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card-head h2::before {
+  content: "";
+  width: 5px;
+  height: 18px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, var(--primary), var(--accent));
+}
+
+/* ================= 步骤条 ================= */
+.steps {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 14px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.steps li { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.steps b {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+}
+
+/* ================= 1. 游戏画布区 ================= */
+.canvas-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  border-radius: 12px;
+  background: #0b1026;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 28px 28px;
+  border: 1px solid #1d2a5c;
+}
+#gameCanvas { display: block; max-width: 100%; }
+
+.status-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.stat {
+  background: #f6f8fd;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+  text-align: center;
+}
+.stat span { display: block; font-size: 12px; color: var(--muted); }
+.stat strong { font-size: 20px; font-family: var(--mono); color: var(--primary); }
+.stat strong.hot { color: var(--danger); }
+
+/* ================= 2. 规则 & 幽灵策略 ================= */
+.rule-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; font-size: 14px; }
+.rule-grid div { background: #f6f8fd; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.rule-grid b { color: var(--primary); font-family: var(--mono); }
+
+.ghost-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.ghost-item {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcff;
+}
+.ghost-badge {
+  width: 44px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 16px;
+  border-radius: 10px 10px 4px 4px;
+  position: relative;
+}
+.ghost-badge::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  left: 0;
+  width: 100%;
+  height: 8px;
+  background: inherit;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 83% 35%, 66% 100%, 50% 35%, 33% 100%, 16% 35%, 0 100%);
+}
+.ghost-item h3 { margin: 0 0 2px; font-size: 15px; }
+.ghost-item p { margin: 0; font-size: 13px; color: var(--muted); }
+
+.rule-notes { margin: 12px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+.rule-notes li { margin: 3px 0; }
+
+/* ================= 3. API 文档 ================= */
+.api-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.api-table th, .api-table td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+.api-table th { background: #f6f8fd; color: var(--muted); font-weight: 600; }
+.api-table code, .code { font-family: var(--mono); }
+.api-table td:first-child code { color: var(--primary); word-break: break-all; }
+.api-table td:nth-child(2) { color: var(--muted); white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+
+pre.code-block {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  background: #0f1730;
+  color: #dbe4ff;
+  border-radius: 10px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+/* ================= 4. 算法操作区 ================= */
+.field-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+.field-row label { font-weight: 600; font-size: 14px; }
+.input {
+  flex: 1;
+  min-width: 200px;
+  padding: 8px 12px;
+  border: 1px solid #c7d2ea;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.input:focus { outline: 2px solid rgba(70, 87, 234, 0.25); border-color: var(--primary); }
+
+#algoCode {
+  width: 100%;
+  min-height: 280px;
+  padding: 12px 14px;
+  resize: vertical;
+  border: 1px solid #c7d2ea;
+  border-radius: 10px;
+  background: #0f1730;
+  color: #dbe4ff;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  tab-size: 2;
+  white-space: pre;
+}
+#algoCode:focus { outline: 2px solid rgba(70, 87, 234, 0.35); border-color: var(--primary); }
+
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+.actions .spacer { flex: 1; }
+.hint { font-size: 12px; color: var(--muted); }
+
+/* ================= 运行日志 ================= */
+.log-box {
+  height: 230px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: #0f1730;
+  color: #c8d3f5;
+  border-radius: 10px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.log-box div { white-space: pre-wrap; word-break: break-all; }
+.log-step { color: #9fb0d8; }
+.log-info { color: #5ad1ff; }
+.log-ok { color: #4ade80; }
+.log-warn { color: #fbbf24; }
+.log-error { color: #ff7b81; font-weight: 700; }
+.log-run { color: #c7d2ff; font-weight: 700; }
+
+/* ================= 5. 排行榜 ================= */
+.board { width: 100%; border-collapse: collapse; font-size: 14px; }
+.board th, .board td { padding: 8px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.board th { color: var(--muted); font-weight: 600; font-size: 13px; background: #f6f8fd; }
+.board td:nth-child(2) { font-weight: 700; }
+.board td:nth-child(3) { font-family: var(--mono); color: var(--primary); font-weight: 700; text-align: right; }
+.board th:nth-child(3) { text-align: right; }
+.board .rank { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #eef1fb; font-weight: 700; }
+.board tr.top1 .rank { background: #ffd54a; color: #6b4e00; }
+.board tr.top2 .rank { background: #d7dce8; }
+.board tr.top3 .rank { background: #f3c9a6; }
+.board tr.fresh { animation: flash 1.6s ease-out 2; }
+@keyframes flash { 0% { background: #e3f8ff; } 100% { background: transparent; } }
+.board .empty { text-align: center; color: var(--muted); padding: 18px 0; }
+.board tfoot td { border: none; padding-top: 10px; }
+
+/* ================= 加载提示 / 弹窗 / 轻提示 ================= */
+.loading-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: rgba(10, 16, 38, 0.55);
+  color: #fff;
+  font-size: 16px;
+  backdrop-filter: blur(2px);
+}
+.spinner {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #ffe14d;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(10, 16, 38, 0.55);
+}
+.modal {
+  width: min(460px, 100%);
+  background: #fff;
+  border-radius: 16px;
+  padding: 24px 24px 20px;
+  box-shadow: 0 20px 60px rgba(10, 16, 38, 0.35);
+  animation: pop 0.18s ease-out;
+}
+@keyframes pop { from { transform: scale(0.94); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.modal-icon { font-size: 34px; line-height: 1; margin-bottom: 8px; }
+.modal h3 { margin: 0 0 8px; font-size: 19px; }
+.modal-body { font-size: 14px; color: var(--muted); }
+.modal-body b { color: var(--ink); }
+.modal-body .big-score { font-size: 40px; font-family: var(--mono); color: var(--primary); font-weight: 700; line-height: 1.2; }
+.modal-body table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+.modal-body td { padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.modal-body td:last-child { text-align: right; font-family: var(--mono); }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 36px;
+  transform: translateX(-50%) translateY(20px);
+  z-index: 70;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: #16213c;
+  color: #fff;
+  font-size: 14px;
+  opacity: 0;
+  pointer-events: none;
+  transition: 0.2s;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+.hidden { display: none !important; }
+
+/* ================= 算法描述（学生填写区）================= */
+#algoDesc, #algoSupplement {
+  width: 100%;
+  min-height: 96px;
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid #c7d2ea;
+  border-radius: 10px;
+  background: #fbfcff;
+  font-size: 14px;
+  line-height: 1.6;
+  display: block;
+}
+#algoDesc:focus, #algoSupplement:focus { outline: 2px solid rgba(70, 87, 234, 0.25); border-color: var(--primary); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.chip {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #c7d2ea;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+  transition: 0.12s;
+}
+.chip:hover { border-color: var(--primary); color: var(--primary); background: #f3f5ff; }
+.chip.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+/* ---------- 第一步：选项组合面板 ---------- */
+.mode-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.mode-tab {
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid #c7d2ea;
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mode-tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+.opt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; margin-top: 12px; }
+.opt-group { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px 10px; margin: 0; background: #fbfcff; min-width: 0; }
+.opt-group.span2 { grid-column: 1 / -1; }
+.opt-group legend { padding: 0 6px; font-size: 14px; font-weight: 700; color: var(--primary); }
+.opt-item { padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.opt-item:last-child { border-bottom: none; }
+.opt-line { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.opt-line label { font-size: 14px; font-weight: 600; }
+.opt-val { min-width: 40px; text-align: right; font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--primary); }
+.opt-item input[type=range] { display: block; width: 100%; margin: 6px 0 2px; accent-color: var(--primary); cursor: pointer; }
+.opt-item select { width: 100%; margin-top: 6px; padding: 6px 8px; border: 1px solid #c7d2ea; border-radius: 8px; background: #fff; font-size: 13px; cursor: pointer; }
+.opt-hint { margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.opt-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; }
+.opt-check { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; font-size: 13px; line-height: 1.5; cursor: pointer; }
+.opt-check input { flex: none; margin: 4px 0 0; accent-color: var(--primary); }
+.opt-check b { font-weight: 600; }
+.opt-check small { display: block; font-size: 12px; color: var(--muted); }
+@media (max-width: 1100px) { .opt-grid { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .opt-checks { grid-template-columns: 1fr; } }
+
+/* ================= 两个页面：算法设计 / 对局与排行榜 ================= */
+.topbar { flex-wrap: wrap; }
+.page-tabs { display: flex; gap: 4px; padding: 4px; background: #eef1fb; border-radius: 12px; }
+.page-tab {
+  padding: 8px 18px;
+  border-radius: 9px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.page-tab.active { background: #fff; color: var(--primary); box-shadow: 0 2px 8px rgba(30, 45, 100, 0.14); }
+.span2 { grid-column: 1 / -1; }
+#view-arena.layout { grid-template-columns: minmax(0, 1.55fr) minmax(380px, 1fr); }
+.guide-list { margin: 0; padding-left: 20px; font-size: 14px; }
+.guide-list li { margin: 7px 0; }
+.ghost-mini { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 13px; line-height: 1.5; }
+.ghost-dot {
+  flex: none;
+  width: 28px;
+  height: 26px;
+  border-radius: 9px 9px 3px 3px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+}
+
+/* ================= 响应式 ================= */
+@media (max-width: 1100px) {
+  .layout, #view-arena.layout { grid-template-columns: 1fr; }
+  .steps { grid-template-columns: 1fr 1fr; }
+  .brand p { display: none; }
+}
+@media (max-width: 640px) {
+  .steps { grid-template-columns: 1fr; }
+  .status-bar { grid-template-columns: repeat(3, 1fr); }
+  .topbar { padding: 12px 16px; }
+  .layout { padding: 16px; }
+}
+</style>
+</head>
+<body>
+
+<!-- ======================= 顶栏 ======================= -->
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo" aria-hidden="true"></div>
+    <div>
+      <h1>AI 吃豆人算法战斗平台</h1>
+      <p>中学生 AI 体验课 · 你不写游戏，你写吃豆人的"大脑"</p>
+    </div>
+  </div>
+  <!-- 两个页面入口：#design 算法设计 / #arena 对局与排行榜 -->
+  <nav class="page-tabs" aria-label="页面切换">
+    <a class="page-tab active" href="#design" data-view="design">① 算法设计</a>
+    <a class="page-tab" href="#arena" data-view="arena">② 对局与排行榜</a>
+  </nav>
+  <div class="topbar-actions">
+    <button id="btnCopyApi" class="btn btn-outline btn-lg" type="button">复制 API 文档</button>
+    <button id="btnCopyPrompt" class="btn btn-primary btn-lg" type="button">复制发给 AI 的提示词</button>
+  </div>
+</header>
+
+<main class="layout view" id="view-design">
+
+  <!-- 上课流程 -->
+  <ol class="steps span2">
+    <li><b>1</b><span>选性格预设或写下想法，复制提示词发给 AI</span></li>
+    <li><b>2</b><span>把 AI 写好的代码粘贴到下方编辑框</span></li>
+    <li><b>3</b><span>【运行测试】看对局、查日志</span></li>
+    <li><b>4</b><span>起名并【提交到排行榜】</span></li>
+  </ol>
+
+  <!-- 第一步：设计算法（会填进提示词的"学生填写区"），通栏显示 -->
+  <section class="card span2" aria-labelledby="hDesc">
+    <div class="card-head">
+      <h2 id="hDesc">第一步：设计你的算法</h2>
+      <span class="hint">这里的内容会填进提示词最上方的"学生填写区"</span>
+    </div>
+
+    <!-- 两种填写方式：选项组合 / 自己写 -->
+    <div class="mode-tabs">
+      <button type="button" class="mode-tab active" data-mode="options">用选项组合</button>
+      <button type="button" class="mode-tab" data-mode="text">自己写一句话</button>
+      <button id="btnToggleOpts" class="btn btn-outline btn-sm" type="button">收起选项</button>
+    </div>
+
+    <!-- 方式一：性格预设 + 选项组合 -->
+    <div id="descOptions">
+      <div class="opt-line" style="margin-top:6px">
+        <label>性格预设</label>
+        <span class="hint">一键加载整套参数，加载后还可以继续微调</span>
+      </div>
+      <div class="chips" id="presetChips"></div>
+      <div class="opt-grid opt-body" id="optGrid"></div>
+      <div class="opt-body">
+        <div class="opt-line" style="margin-top:12px">
+          <label for="algoSupplement">我的补充（可选）</label>
+          <span class="hint">选项里没覆盖到的想法，可以用大白话写在这里</span>
+        </div>
+        <textarea id="algoSupplement" maxlength="300" placeholder="例如：吃豆的时候尽量走直线；被幽灵 A 追的时候往地图下半部分跑……（不填也可以）" aria-label="补充要求"></textarea>
+      </div>
+    </div>
+
+    <!-- 方式二：自由描述 -->
+    <div id="descTextWrap" class="hidden">
+      <textarea id="algoDesc" maxlength="300" placeholder="例如：尽量远离幽灵；幽灵离我只有两格的时候马上躲开；优先去吃能量豆，吃到以后反过来追幽灵……" aria-label="算法描述"></textarea>
+      <div class="chips" id="descChips">
+        <span class="hint" style="align-self:center">点一个试试：</span>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="btnCopyPrompt2" class="btn btn-primary btn-lg" type="button">复制完整提示词（第一次使用）</button>
+      <button id="btnCopyPart" class="btn btn-outline btn-lg" type="button">只复制"学生填写区"（之后调整算法用）</button>
+    </div>
+    <p class="hint" style="margin:8px 0 0">第一次：把<b>完整提示词</b>发给 AI，拿到代码。之后想调整算法：改这里的选项，<b>只复制"学生填写区"</b>发到同一个 AI 对话里，让 AI 重新生成代码。</p>
+  </section>
+
+  <!-- 第二步：粘贴 AI 写好的代码 -->
+  <section class="card" aria-labelledby="hAlgo">
+    <div class="card-head">
+      <h2 id="hAlgo">第二步：粘贴 AI 写好的代码</h2>
+      <span class="hint">函数名必须是 <code>getNextDirection</code>，只能读取 state</span>
+    </div>
+    <div class="field-row">
+      <label for="algoName">算法名称</label>
+      <input id="algoName" class="input" type="text" maxlength="30" placeholder="例如：豆子猎手_v1" autocomplete="off">
+    </div>
+    <textarea id="algoCode" spellcheck="false" aria-label="算法代码"></textarea>
+    <div class="actions">
+      <button id="btnRun" class="btn btn-primary btn-lg" type="button">运行测试</button>
+      <button id="btnSubmit" class="btn btn-outline btn-lg" type="button">提交到排行榜</button>
+      <button id="btnReset" class="btn btn-danger btn-lg" type="button">重置</button>
+      <span class="spacer"></span>
+      <span class="hint">代码会自动保存在本浏览器，刷新不丢失</span>
+    </div>
+    <p class="hint" style="margin:8px 0 0">点击【运行测试】或【提交到排行榜】后，页面会自动跳到"对局与排行榜"。</p>
+  </section>
+
+  <!-- 右列：操作指引 + 规则速览 -->
+  <div class="col">
+    <section class="card" aria-labelledby="hGuide">
+      <div class="card-head"><h2 id="hGuide">操作指引</h2></div>
+      <ol class="guide-list">
+        <li><b>设计算法</b>：点一个性格预设，或者自己拖动滑块、选择选项。</li>
+        <li><b>复制并发送</b>：点【复制完整提示词（第一次使用）】，粘贴给大模型。</li>
+        <li><b>粘贴代码</b>：把大模型返回的代码粘贴到左边的编辑框，<b>替换掉原来的全部内容</b>。</li>
+        <li><b>运行测试</b>：点【运行测试】观看对局，在"运行日志"里查看每一步决策。</li>
+        <li><b>提交上榜</b>：输入算法名称，点【提交到排行榜】。平台自动运行 5 局，取最高分。</li>
+      </ol>
+      <ul class="rule-notes">
+        <li>调整算法时，只需要点【只复制"学生填写区"】，发到之前和 AI 的同一个对话里。</li>
+        <li>再次提交时请换一个名称，例如在原名后面加 <code>_v2</code>。</li>
+        <li>编辑框里默认有一个入门示例算法，可以直接点【运行测试】观看。</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="hQuick">
+      <div class="card-head"><h2 id="hQuick">设计前先知道的规则</h2></div>
+      <div class="rule-grid">
+        <div>普通豆子 <b>+10</b></div>
+        <div>能量豆 <b>+50</b></div>
+        <div>吃掉眩晕幽灵 <b>+200</b></div>
+        <div>被幽灵抓到 <b>本局结束</b></div>
+        <div>每局步数上限 <b>300</b> 步</div>
+        <div>眩晕持续 <b>15</b> 步</div>
+      </div>
+      <div class="ghost-mini"><span class="ghost-dot" style="background:#ff4f5e">A</span><span><b>追击</b>：每一步都沿最短路径靠近你，最危险。</span></div>
+      <div class="ghost-mini"><span class="ghost-dot" style="background:#ffa94d">B</span><span><b>巡逻</b>：沿四个角落来回走，不理会你。</span></div>
+      <div class="ghost-mini"><span class="ghost-dot" style="background:#f06bc8">C</span><span><b>随机</b>：大约每 3 步换一次方向，走位不可预测。</span></div>
+      <p class="hint" style="margin:10px 0 0">完整的规则说明在"对局与排行榜"页面。</p>
+    </section>
+  </div>
+</main>
+
+<main class="layout view hidden" id="view-arena">
+
+  <div class="col">
+    <!-- 对局画面 -->
+    <section class="card" aria-labelledby="hCanvas">
+      <div class="card-head">
+        <h2 id="hCanvas">对局画面</h2>
+        <div class="field-row" style="margin:0">
+          <label for="speedSel">速度</label>
+          <select id="speedSel" class="input" style="flex:none;min-width:0;width:auto">
+            <option value="260">1x（讲解）</option>
+            <option value="120" selected>2x</option>
+            <option value="50">4x</option>
+            <option value="0">极速（不动画）</option>
+          </select>
+          <button id="btnStop" class="btn btn-danger btn-sm hidden" type="button">停止</button>
+        </div>
+      </div>
+      <div class="canvas-wrap"><canvas id="gameCanvas" width="693" height="627"></canvas></div>
+      <div class="actions">
+        <button id="btnRun2" class="btn btn-primary btn-lg" type="button">运行测试</button>
+        <button id="btnSubmit2" class="btn btn-outline btn-lg" type="button">提交到排行榜</button>
+        <span class="spacer"></span>
+        <span class="hint">使用的是"算法设计"页编辑框里的代码</span>
+      </div>
+      <div class="status-bar">
+        <div class="stat"><span>对局</span><strong id="stGame">-</strong></div>
+        <div class="stat"><span>得分</span><strong id="stScore">0</strong></div>
+        <div class="stat"><span>剩余步数</span><strong id="stStep">300</strong></div>
+        <div class="stat"><span>剩余豆子</span><strong id="stDots">-</strong></div>
+        <div class="stat"><span>幽灵眩晕</span><strong id="stScared">0</strong></div>
+      </div>
+    </section>
+
+    <!-- 运行日志 -->
+    <section class="card" aria-labelledby="hLog">
+      <div class="card-head">
+        <h2 id="hLog">运行日志</h2>
+        <button id="btnClearLog" class="btn btn-outline btn-sm" type="button">清空日志</button>
+      </div>
+      <div id="logBox" class="log-box" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <!-- 规则 & 幽灵策略 -->
+    <section class="card" aria-labelledby="hRules">
+      <div class="card-head"><h2 id="hRules">游戏规则 &amp; 幽灵策略</h2></div>
+      <div class="rule-grid">
+        <div>普通豆子 <b>+10</b></div>
+        <div>能量豆 <b>+50</b></div>
+        <div>吃掉眩晕幽灵 <b>+200</b></div>
+        <div>被幽灵抓到 <b>本局结束</b></div>
+        <div>每局步数上限 <b>300</b> 步</div>
+        <div>眩晕持续 <b>15</b> 步</div>
+      </div>
+      <div class="ghost-list">
+        <div class="ghost-item">
+          <div class="ghost-badge" style="background:#ff4f5e">A</div>
+          <div>
+            <h3>幽灵 A · 追击</h3>
+            <p>每一步计算到吃豆人当前坐标的最短路径，沿最短路径靠近；不主动回头（除非无路可走）。</p>
+          </div>
+        </div>
+        <div class="ghost-item">
+          <div class="ghost-badge" style="background:#ffa94d">B</div>
+          <div>
+            <h3>幽灵 B · 巡逻</h3>
+            <p>沿固定路线来回走：左上角 → 右上角 → 右下角 → 左下角，再原路返回。与吃豆人位置无关。</p>
+          </div>
+        </div>
+        <div class="ghost-item">
+          <div class="ghost-badge" style="background:#f06bc8">C</div>
+          <div>
+            <h3>幽灵 C · 随机</h3>
+            <p>大约每 3 步随机改变一次方向；前方是墙时随机选择一个可行方向。</p>
+          </div>
+        </div>
+      </div>
+      <ul class="rule-notes">
+        <li>幽灵与吃豆人走到同一格即判定碰撞；眩晕幽灵在碰撞时被吃掉并回到出生点。</li>
+        <li>吃豆人撞墙时原地不动，但仍消耗 1 步。</li>
+        <li>测试局使用随机种子；提交评测固定运行 5 局（随机种子 1~5），取最高分，保证条件一致。</li>
+      </ul>
+    </section>
+
+    <!-- 排行榜 -->
+    <section class="card" aria-labelledby="hBoard">
+      <div class="card-head">
+        <h2 id="hBoard">排行榜</h2>
+        <span class="hint" id="boardSource">本机榜单</span>
+      </div>
+      <table class="board">
+        <thead><tr><th>#</th><th>算法名称</th><th>最高分</th><th>提交时间</th></tr></thead>
+        <tbody id="boardBody"></tbody>
+        <tfoot><tr><td colspan="4"><button id="btnClearBoard" class="btn btn-danger btn-sm" type="button">清空榜单</button></td></tr></tfoot>
+      </table>
+    </section>
+  </div>
+</main>
+<!-- 加载提示 -->
+<div id="loading" class="loading-mask">
+  <div class="spinner" aria-hidden="true"></div>
+  <div id="loadingText">正在加载平台…</div>
+</div>
+
+<!-- 通用弹窗 -->
+<div id="modalMask" class="modal-mask hidden" role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="modal-icon" id="modalIcon"></div>
+    <h3 id="modalTitle"></h3>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-actions">
+      <button id="modalCancel" class="btn btn-outline" type="button">取消</button>
+      <button id="modalOk" class="btn btn-primary" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<!-- =====================================================================
+     第一部分：游戏引擎（规则全部固定，学生不可修改）
+     ===================================================================== -->
+<script id="engine">
+'use strict';
+
+/* ---------------- 固定配置 ---------------- */
+const CONFIG = Object.freeze({
+  COLS: 21,            // 地图列数
+  ROWS: 19,            // 地图行数
+  MAX_STEPS: 300,      // 每局步数上限
+  SCARED_STEPS: 15,    // 能量豆让幽灵眩晕的步数
+  SCORE_DOT: 10,       // 普通豆子得分
+  SCORE_POWER: 50,      // 能量豆得分
+  SCORE_GHOST: 200,     // 吃掉眩晕幽灵得分
+  SUBMIT_RUNS: 5,       // 提交时自动运行的局数，取最高分
+  STEP_TIMEOUT_MS: 1000,// 学生算法单步超时时间（防止死循环卡死页面）
+  STORAGE_KEY: 'pacmanAlgoArena.leaderboard.v1', // localStorage 键名
+  DRAFT_KEY: 'pacmanAlgoArena.draft.v1',        // 代码草稿键名
+  SAMPLE_VERSION: 2,             // 示例算法版本号：旧版草稿里若还是旧示例，打开时自动更新
+  // ===== 排行榜后端开关：改为 true 即使用后端接口（见下方"排行榜存储"注释）=====
+  USE_BACKEND: false,
+  API_BASE_URL: '/api/leaderboard'
+});
+
+/* ---------------- 固定地图（21 列 × 19 行）----------------
+   # 墙   . 普通豆子   o 能量豆   P 吃豆人出生点
+   G 幽灵屋（内部）   - 幽灵屋门
+   幽灵屋和门对吃豆人来说等同于墙，只有幽灵可以通行     */
+const RAW_MAP = [
+  '#####################',
+  '#.........#.........#',
+  '#o###.###.#.###.###o#',
+  '#...................#',
+  '#.###.#.#####.#.###.#',
+  '#.....#...#...#.....#',
+  '#####.###.#.###.#####',
+  '#####.#.......#.#####',
+  '#####.#.##-##.#.#####',
+  '#.....#.#GGG#.#.....#',
+  '#.###.#.#####.#.###.#',
+  '#...#.....P.....#...#',
+  '###.#.#.#####.#.#.###',
+  '#.....#...#...#.....#',
+  '#.#######.#.#######.#',
+  '#...................#',
+  '#o###.###.#.###.###o#',
+  '#.........#.........#',
+  '#####################'
+];
+
+/* ---------------- 三组幽灵的固定定义 ---------------- */
+const GHOST_DEFS = Object.freeze([
+  Object.freeze({
+    type: 'A', name: '追击', color: '#ff4f5e',
+    home: Object.freeze({ x: 10, y: 9 }),
+    desc: '追击策略：每一步计算到吃豆人当前坐标的最短路径，沿最短路径靠近；不主动回头（除非无路可走）。'
+  }),
+  Object.freeze({
+    type: 'B', name: '巡逻', color: '#ffa94d',
+    home: Object.freeze({ x: 9, y: 9 }),
+    // 固定巡逻路线：左上 → 右上 → 右下 → 左下，再原路返回
+    patrol: Object.freeze([
+      Object.freeze({ x: 1, y: 1 }), Object.freeze({ x: 19, y: 1 }),
+      Object.freeze({ x: 19, y: 17 }), Object.freeze({ x: 1, y: 17 })
+    ]),
+    desc: '巡逻策略：沿固定路线来回走（左上角 → 右上角 → 右下角 → 左下角），与吃豆人位置无关。'
+  }),
+  Object.freeze({
+    type: 'C', name: '随机', color: '#f06bc8',
+    home: Object.freeze({ x: 11, y: 9 }),
+    turnChance: 1 / 3, // 每一步有 1/3 概率换方向（约等于每 3 步换一次）
+    desc: '随机策略：大约每 3 步随机改变一次方向；前方是墙时随机选择一个可行方向。'
+  })
+]);
+
+/* ---------------- 方向常量 ---------------- */
+const DIR_VEC = Object.freeze({ up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] });
+const DIR_LIST = Object.freeze(['up', 'down', 'left', 'right']);
+const OPP_DIR = Object.freeze({ up: 'down', down: 'up', left: 'right', right: 'left' });
+const END_TEXT = Object.freeze({
+  caught: '被幽灵抓到，本局提前结束',
+  timeout: '步数用完，本局结束',
+  clear: '吃完全部豆子，通关'
+});
+
+/* ---------------- 工具：可复现的随机数（保证同一种子结果一致）---------------- */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ---------------- 工具：深冻结（只读保护，学生代码不应修改 state）---------------- */
+function deepFreeze(obj) {
+  if (obj === null || typeof obj !== 'object' || Object.isFrozen(obj)) return obj;
+  Object.freeze(obj);
+  const keys = Object.keys(obj);
+  for (let i = 0; i < keys.length; i++) deepFreeze(obj[keys[i]]);
+  return obj;
+}
+
+/* ---------------- 解析地图 ---------------- */
+const MAP = (function parseMap() {
+  const rows = RAW_MAP.length, cols = RAW_MAP[0].length;
+  const walls = [], ghostWalls = [], house = [], dotGrid = [], powerGrid = [];
+  let pacman = null, totalDots = 0;
+  for (let y = 0; y < rows; y++) {
+    walls.push([]); ghostWalls.push([]); house.push([]); dotGrid.push([]); powerGrid.push([]);
+    for (let x = 0; x < cols; x++) {
+      const ch = RAW_MAP[y][x];
+      const isWall = ch === '#';
+      const isHouse = ch === 'G' || ch === '-';
+      walls[y][x] = isWall || isHouse;       // 对吃豆人：幽灵屋 = 墙
+      ghostWalls[y][x] = isWall;             // 对幽灵：幽灵屋可通行
+      house[y][x] = isHouse;
+      dotGrid[y][x] = ch === '.';
+      powerGrid[y][x] = ch === 'o';
+      if (ch === '.' || ch === 'o') totalDots++;
+      if (ch === 'P') pacman = { x: x, y: y };
+    }
+  }
+  return { walls: walls, ghostWalls: ghostWalls, house: house, dotGrid: dotGrid,
+           powerGrid: powerGrid, pacman: pacman, totalDots: totalDots };
+})();
+
+/* =====================================================================
+   游戏引擎：一局对局的全部状态与固定规则
+   ===================================================================== */
+class GameEngine {
+  constructor(seed) {
+    this.seed = seed || 1;
+    this.rng = mulberry32(this.seed);
+    this.dotGrid = MAP.dotGrid.map(function (row) { return row.slice(); });
+    this.powerGrid = MAP.powerGrid.map(function (row) { return row.slice(); });
+    this.dotsLeft = MAP.totalDots;          // 剩余豆子总数（含能量豆）
+    this.pacman = { x: MAP.pacman.x, y: MAP.pacman.y, direction: 'left' };
+    this.ghosts = GHOST_DEFS.map(function (def) {
+      return { type: def.type, x: def.home.x, y: def.home.y, direction: 'up',
+               scared: false, scaredLeft: 0, wpIndex: 0, wpForward: true };
+    });
+    this.score = 0;
+    this.stepsLeft = CONFIG.MAX_STEPS;
+    this.stepNo = 0;                        // 已走步数
+    this.ghostsEaten = 0;
+    this.over = false;
+    this.endReason = null;                  // caught / timeout / clear
+    this.caughtBy = null;                   // 抓到吃豆人的幽灵类型
+  }
+
+  /* 某格是否可通行：forGhost=true 时幽灵屋可通行 */
+  canPass(x, y, forGhost) {
+    if (x < 0 || y < 0 || x >= CONFIG.COLS || y >= CONFIG.ROWS) return false;
+    return !(forGhost ? MAP.ghostWalls : MAP.walls)[y][x];
+  }
+
+  /* 构建给学生算法的只读 state（每次都新建，学生拿不到内部对象）*/
+  buildState() {
+    const dots = [], powerDots = [];
+    for (let y = 0; y < CONFIG.ROWS; y++) {
+      for (let x = 0; x < CONFIG.COLS; x++) {
+        if (this.dotGrid[y][x]) dots.push({ x: x, y: y });
+        if (this.powerGrid[y][x]) powerDots.push({ x: x, y: y });
+      }
+    }
+    return deepFreeze({
+      pacman: { x: this.pacman.x, y: this.pacman.y, direction: this.pacman.direction },
+      ghosts: this.ghosts.map(function (g) {
+        return { x: g.x, y: g.y, type: g.type, scared: g.scared };
+      }),
+      dots: dots,
+      powerDots: powerDots,
+      walls: MAP.walls.map(function (row) { return row.slice(); }),
+      game: { score: this.score, stepsLeft: this.stepsLeft }
+    });
+  }
+
+  /* 眩晕幽灵剩余步数（用于界面显示）*/
+  scaredLeft() {
+    let n = 0;
+    for (const g of this.ghosts) { if (g.scared && g.scaredLeft > n) n = g.scaredLeft; }
+    return n;
+  }
+
+  /* 走一步。direction 必须是 up/down/left/right。返回本步事件列表（用于日志和动画）*/
+  step(direction) {
+    const ev = [];
+    if (this.over) return ev;
+    this.stepNo++;
+
+    // 1) 吃豆人移动：撞墙则原地不动，但仍消耗步数
+    this.pacman.direction = direction;
+    const v = DIR_VEC[direction];
+    const nx = this.pacman.x + v[0], ny = this.pacman.y + v[1];
+    if (this.canPass(nx, ny, false)) { this.pacman.x = nx; this.pacman.y = ny; }
+    else ev.push({ type: 'stay', x: this.pacman.x, y: this.pacman.y });
+    this.checkCollision(ev);
+    if (this.over) { this.finishStep(); return ev; }
+
+    // 2) 吃豆子
+    const p = this.pacman;
+    if (this.dotGrid[p.y][p.x]) {
+      this.dotGrid[p.y][p.x] = false;
+      this.score += CONFIG.SCORE_DOT; this.dotsLeft--;
+      ev.push({ type: 'dot', x: p.x, y: p.y, score: CONFIG.SCORE_DOT });
+    } else if (this.powerGrid[p.y][p.x]) {
+      this.powerGrid[p.y][p.x] = false;
+      this.score += CONFIG.SCORE_POWER; this.dotsLeft--;
+      for (const g of this.ghosts) { g.scared = true; g.scaredLeft = CONFIG.SCARED_STEPS; }
+      ev.push({ type: 'power', x: p.x, y: p.y, score: CONFIG.SCORE_POWER });
+    }
+
+    // 3) 幽灵依次移动（A → B → C），每只移动后立即判定碰撞
+    for (const g of this.ghosts) {
+      if (g.respawned) { g.respawned = false; continue; }   // 刚复活的幽灵本步不动
+      if (g.scared) this.moveGhostRandom(g, 0.5);            // 眩晕：随机游走（逃跑）
+      else if (g.type === 'A') this.moveGhostToward(g, p.x, p.y);
+      else if (g.type === 'B') this.moveGhostPatrol(g);
+      else this.moveGhostRandom(g, GHOST_DEFS[2].turnChance);
+      this.checkCollision(ev);
+      if (this.over) break;
+    }
+
+    // 4) 眩晕倒计时
+    for (const g of this.ghosts) { if (g.scared && --g.scaredLeft <= 0) g.scared = false; }
+
+    this.finishStep();
+    return ev;
+  }
+
+  finishStep() {
+    this.stepsLeft--;
+    if (!this.over) {
+      if (this.dotsLeft === 0) this.endGame('clear');
+      else if (this.stepsLeft <= 0) this.endGame('timeout');
+    }
+  }
+
+  endGame(reason, ghostType) {
+    this.over = true;
+    this.endReason = reason;
+    this.caughtBy = ghostType || null;
+  }
+
+  /* 碰撞判定：吃豆人与幽灵同格 */
+  checkCollision(ev) {
+    const p = this.pacman;
+    for (const g of this.ghosts) {
+      if (g.x !== p.x || g.y !== p.y) continue;
+      if (g.scared) {
+        this.score += CONFIG.SCORE_GHOST;
+        this.ghostsEaten++;
+        ev.push({ type: 'ghost', x: g.x, y: g.y, ghost: g.type, score: CONFIG.SCORE_GHOST });
+        const home = this.homeOf(g);
+        g.x = home.x; g.y = home.y; g.direction = 'up';
+        g.scared = false; g.scaredLeft = 0; g.respawned = true;
+      } else {
+        ev.push({ type: 'caught', x: p.x, y: p.y, ghost: g.type });
+        this.endGame('caught', g.type);
+        return;
+      }
+    }
+  }
+
+  homeOf(g) {
+    for (const d of GHOST_DEFS) { if (d.type === g.type) return d.home; }
+    return { x: 1, y: 1 };
+  }
+
+  /* 从目标点反向洪泛，得到幽灵可通行网格上每格到目标的最短距离 */
+  bfsDist(tx, ty) {
+    const dist = [];
+    for (let y = 0; y < CONFIG.ROWS; y++) { dist.push(new Array(CONFIG.COLS).fill(-1)); }
+    const queue = [[tx, ty]];
+    dist[ty][tx] = 0;
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      for (const d of DIR_LIST) {
+        const v = DIR_VEC[d];
+        const x = cur[0] + v[0], y = cur[1] + v[1];
+        if (!this.canPass(x, y, true) || dist[y][x] !== -1) continue;
+        dist[y][x] = dist[cur[1]][cur[0]] + 1;
+        queue.push([x, y]);
+      }
+    }
+    return dist;
+  }
+
+  /* 沿最短路径向目标走一步（幽灵 A、B 共用）*/
+  moveGhostToward(g, tx, ty) {
+    const dist = this.bfsDist(tx, ty);
+    const here = dist[g.y][g.x];
+    let best = null;
+    if (here > 0) {
+      // 候选 = 能让距离减 1 的方向；优先保持当前方向，其次不回头，最后才回头
+      const order = [g.direction].concat(DIR_LIST.filter(d => d !== g.direction));
+      const nonReverse = order.filter(d => d !== OPP_DIR[g.direction]);
+      const reverse = order.filter(d => d === OPP_DIR[g.direction]);
+      for (const d of nonReverse.concat(reverse)) {
+        const v = DIR_VEC[d];
+        const x = g.x + v[0], y = g.y + v[1];
+        if (this.canPass(x, y, true) && dist[y][x] === here - 1) { best = d; break; }
+      }
+    }
+    if (!best) { this.moveGhostRandom(g, 1); return; }
+    const v = DIR_VEC[best];
+    g.x += v[0]; g.y += v[1]; g.direction = best;
+  }
+
+  /* 幽灵 B：沿固定路线来回巡逻 */
+  moveGhostPatrol(g) {
+    const route = GHOST_DEFS[1].patrol;
+    let wp = route[g.wpIndex];
+    if (g.x === wp.x && g.y === wp.y) {          // 到达巡逻点，切换到下一个
+      if (g.wpForward && g.wpIndex === route.length - 1) g.wpForward = false;
+      if (!g.wpForward && g.wpIndex === 0) g.wpForward = true;
+      g.wpIndex += g.wpForward ? 1 : -1;
+      wp = route[g.wpIndex];
+    }
+    this.moveGhostToward(g, wp.x, wp.y);
+  }
+
+  /* 随机移动：每步有 turnChance 概率换方向，不回头，除非只有回头可走 */
+  moveGhostRandom(g, turnChance) {
+    const valid = DIR_LIST.filter(d => {
+      const v = DIR_VEC[d];
+      return this.canPass(g.x + v[0], g.y + v[1], true);
+    });
+    if (valid.length === 0) return;
+    let options = valid.filter(d => d !== OPP_DIR[g.direction]);
+    if (options.length === 0) options = valid;
+    if (!valid.includes(g.direction) || this.rng() < turnChance) {
+      g.direction = options[Math.floor(this.rng() * options.length)];
+    }
+    const v = DIR_VEC[g.direction];
+    g.x += v[0]; g.y += v[1];
+  }
+}
+
+/* =====================================================================
+   示例算法（默认填在编辑框里，可直接运行）
+   策略：带权 BFS 找最近的豆子，幽灵附近的格子代价更高
+   这是一个故意偏弱的入门示例：会躲幽灵，但不会反杀眩晕的幽灵。
+   ===================================================================== */
+function sampleGetNextDirection(state) {
+    // ===== 示例算法：找最近的豆子，同时避开幽灵附近（入门版，还有不少可以改进的地方）=====
+    // 想要更高分？在"第一步"里设计你自己的算法，让 AI 帮你写出来。
+    const DIRS = [
+        { name: "up",    dx: 0,  dy: -1 },
+        { name: "down",  dx: 0,  dy: 1 },
+        { name: "left",  dx: -1, dy: 0 },
+        { name: "right", dx: 1,  dy: 0 }
+    ];
+    const walls = state.walls;
+    const rows = walls.length, cols = walls[0].length;
+    const key = (x, y) => x + "," + y;
+    const canGo = (x, y) => x >= 0 && y >= 0 && x < cols && y < rows && !walls[y][x];
+
+    // 1) 标记危险格：未眩晕幽灵周围曼哈顿距离 <= 2 的格子
+    const danger = {};
+    for (const g of state.ghosts) {
+        if (g.scared) continue;
+        for (let dx = -2; dx <= 2; dx++) {
+            for (let dy = -2; dy <= 2; dy++) {
+                if (Math.abs(dx) + Math.abs(dy) <= 2) danger[key(g.x + dx, g.y + dy)] = true;
+            }
+        }
+    }
+
+    // 2) 从吃豆人出发做带权 BFS：记录到每个格子的代价，以及第一步该往哪走
+    const dist = {}, firstStep = {};
+    const buckets = [[]];
+    const startKey = key(state.pacman.x, state.pacman.y);
+    dist[startKey] = 0;
+    buckets[0].push({ x: state.pacman.x, y: state.pacman.y });
+    for (let d = 0; d < buckets.length; d++) {
+        const bucket = buckets[d] || [];   // 该代价可能没有格子，用空数组代替
+        while (bucket.length) {
+            const cur = bucket.pop();
+            const curKey = key(cur.x, cur.y);
+            if (dist[curKey] !== d) continue;
+            for (const dir of DIRS) {
+                const nx = cur.x + dir.dx, ny = cur.y + dir.dy;
+                if (!canGo(nx, ny)) continue;
+                const nk = key(nx, ny);
+                const nd = d + (danger[nk] ? 6 : 1);
+                if (dist[nk] === undefined || nd < dist[nk]) {
+                    dist[nk] = nd;
+                    firstStep[nk] = d === 0 ? dir.name : firstStep[curKey];
+                    if (!buckets[nd]) buckets[nd] = [];
+                    buckets[nd].push({ x: nx, y: ny });
+                }
+            }
+        }
+    }
+
+    // 3) 选目标：去吃最近的豆子（能量豆稍微优先一点）
+    //    注意：示例算法不会去追眩晕的幽灵，吃了能量豆也不会反杀，所以分数不高。
+    let target = null, best = Infinity;
+    for (const p of state.dots) {
+        const d = dist[key(p.x, p.y)];
+        if (d !== undefined && d < best) { best = d; target = p; }
+    }
+    for (const p of state.powerDots) {
+        const d = dist[key(p.x, p.y)];
+        if (d !== undefined && d - 4 < best) { best = d - 4; target = p; }
+    }
+    if (!target) {
+        const px = state.pacman.x, py = state.pacman.y;
+        for (const dir of DIRS) { if (canGo(px + dir.dx, py + dir.dy)) return dir.name; }
+        return "up";
+    }
+    return firstStep[key(target.x, target.y)];
+}
+</script>
+
+<!-- =====================================================================
+     第二部分：页面逻辑（沙箱、渲染、日志、排行榜、弹窗）
+     ===================================================================== -->
+<script id="ui">
+(function () {
+'use strict';
+
+/* ---------------- 小工具 ---------------- */
+function $(sel) { return document.getElementById(sel); }
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function fmtTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '-';
+  const p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+/* ---------------- 算法错误类型 ---------------- */
+class AlgorithmError extends Error {
+  constructor(kind, message) {
+    super(message);
+    this.name = 'AlgorithmError';
+    this.kind = kind; // compile / notfound / runtime / invalid / timeout
+  }
+}
+const ERROR_TITLE = {
+  compile: '算法语法错误', notfound: '找不到 getNextDirection 函数',
+  runtime: '算法运行出错', invalid: '算法返回值不合法', timeout: '算法运行超时',
+  env: '当前环境不允许运行算法代码'
+};
+
+/* =====================================================================
+   算法沙箱：按顺序尝试三种运行方式，哪个可用就用哪个
+   1) worker  ：直接在 Web Worker（独立线程）中运行学生代码
+   2) bridge  ：页面带有安全策略（CSP，禁止动态执行代码、禁止 blob 线程）时，
+                先加载一个隔离的沙箱 iframe（它不受页面安全策略限制），
+                再在 iframe 里启动 Worker 运行学生代码
+   3) inline  ：以上都不可用时，在页面主线程执行（能捕获异常，但无法中断死循环）
+   - 学生代码始终在独立线程或隔离容器中执行，死循环可通过超时终止，不会卡死页面
+   - 每一步把 state 的副本传过去，学生拿不到也不修改真实的游戏对象
+   ===================================================================== */
+const NOTFOUND_TEXT = '代码中没有定义 function getNextDirection(state) { ... }，请检查函数名拼写。';
+const ENV_TEXT = '当前打开页面的软件带有安全策略，不允许运行动态代码。请把本 HTML 文件保存到本地，用 Chrome 或 Edge 浏览器直接打开（双击文件）。';
+const WORKER_SRC = `"use strict";
+const deepFreeze = __DEEP_FREEZE__;
+let fn = null;
+function describe(err) {
+  if (!err) return "未知错误";
+  return (err && err.name ? err.name + ": " : "") + (err && err.message ? err.message : String(err));
+}
+self.onmessage = function (e) {
+  const msg = e.data;
+  if (msg.type === "ping") { self.postMessage({ id: -2, type: "pong" }); return; }
+  if (msg.type === "init") {
+    try {
+      const factory = new Function("state", msg.code + "\\n;return (typeof getNextDirection === \\"function\\") ? getNextDirection : null;");
+      const candidate = factory(null);
+      if (typeof candidate !== "function") {
+        self.postMessage({ id: 0, ok: false, kind: "notfound", error: "代码中没有定义 function getNextDirection(state) { ... }，请检查函数名拼写。" });
+        return;
+      }
+      fn = candidate;
+      self.postMessage({ id: 0, ok: true });
+    } catch (err) {
+      self.postMessage({ id: 0, ok: false, kind: "compile", error: describe(err) });
+    }
+    return;
+  }
+  if (msg.type === "call") {
+    if (!fn) { self.postMessage({ id: msg.id, ok: false, kind: "notfound", error: "算法未加载" }); return; }
+    try {
+      const dir = fn(deepFreeze(msg.state));
+      self.postMessage({ id: msg.id, ok: true, dir: dir });
+    } catch (err) {
+      self.postMessage({ id: msg.id, ok: false, kind: "runtime", error: describe(err) });
+    }
+  }
+};
+`.replace('__DEEP_FREEZE__', deepFreeze.toString());
+
+/* 隔离沙箱 iframe 的页面内容：只负责转发消息，并在内部启动 Worker 运行学生代码
+   （标签名拆开写，避免被本页面的脚本块提前结束）*/
+const IFRAME_DOC = [
+  '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>', '<' + 'script>',
+  '(function () {',
+  '  var token = null, worker = null, fn = null;',
+  '  function describe(err) { if (!err) return "未知错误"; return (err && err.name ? err.name + ": " : "") + (err && err.message ? err.message : String(err)); }',
+  '  function send(msg) { msg.t = token; parent.postMessage(msg, "*"); }',
+  '  window.addEventListener("message", function (e) {',
+  '    var m = e.data;',
+  '    if (!m || typeof m !== "object") return;',
+  '    if (m.type === "src") {',
+  '      token = m.t;',
+  '      var pinged = false;',
+  '      try {',
+  '        worker = new Worker(URL.createObjectURL(new Blob([m.src], { type: "application/javascript" })));',
+  '        worker.onmessage = function (ev) {',
+  '          if (ev.data && ev.data.type === "pong") { pinged = true; send({ id: -1, type: "ready", worker: true }); return; }',
+  '          send(ev.data);',
+  '        };',
+  '        worker.onerror = function () { worker = null; send({ id: -1, type: "ready", worker: false }); };',
+  '        worker.postMessage({ type: "ping", id: -2 });',
+  '        setTimeout(function () { if (worker && !pinged) { worker.terminate(); worker = null; send({ id: -1, type: "ready", worker: false }); } }, 1200);',
+  '      } catch (err) { worker = null; }',
+  '      if (!worker) send({ id: -1, type: "ready", worker: false });',
+  '      return;',
+  '    }',
+  '    if (m.t !== token) return;',
+  '    if (m.type === "stop") { if (worker) { worker.terminate(); worker = null; } return; }',
+  '    if (worker) { worker.postMessage({ type: m.type, id: m.id, code: m.code, state: m.state }); return; }',
+  '    /* 容器内不能启动线程时：把学生代码作为脚本插入执行（同一进程，无法中断死循环）*/',
+  '    if (m.type === "init") {',
+  '      window.__fn = null; window.__err = null;',
+  '      window.onerror = function (msg) { window.__err = String(msg).replace(/^Uncaught /, "").replace(/^Failed to execute .appendChild. on .Node.: /, ""); return true; };',
+  '      try {',
+  '        var s = document.createElement("script");',
+  '        s.text = m.code + "\\n;window.__fn = (typeof getNextDirection === \\"function\\") ? getNextDirection : null;";',
+  '        document.body.appendChild(s);',
+  '      } catch (err) { window.__err = describe(err); }',
+  '      window.onerror = null;',
+  '      fn = window.__fn;',
+  '      if (typeof fn === "function") { send({ id: 0, ok: true }); }',
+  '      else if (window.__err) { send({ id: 0, ok: false, kind: "compile", error: window.__err }); }',
+  '      else { send({ id: 0, ok: false, kind: "notfound", error: "__NOTFOUND__" }); }',
+  '      return;',
+  '    }',
+  '    if (m.type === "call") {',
+  '      if (!fn) { send({ id: m.id, ok: false, kind: "notfound", error: "__NOTFOUND__" }); return; }',
+  '      try { send({ id: m.id, ok: true, dir: fn(m.state) }); }',
+  '      catch (err) { send({ id: m.id, ok: false, kind: "runtime", error: describe(err) }); }',
+  '    }',
+  '  });',
+  '  parent.postMessage({ type: "hello" }, "*");',
+  '})();',
+  '<' + '/script>', '</body></html>'
+].join('\n');
+
+class AlgoSandbox {
+  constructor(code) {
+    this.code = code;
+    this.mode = null;          // 'worker' | 'inline'
+    this.worker = null;
+    this.pending = new Map();  // 待返回的调用：id -> {resolve, reject, timer}
+    this.nextId = 1;
+    this.broken = false;
+  }
+
+  /* 加载学生代码：依次尝试 独立线程 → 隔离容器 → 主线程 */
+  async init() {
+    if (this.mode) return;
+    if (await this.tryWorker()) return;
+    if (await this.tryBridge()) return;
+    this.initInline();
+  }
+
+  /* 方式 1：直接启动 Worker。被安全策略拦截时返回 false */
+  async tryWorker() {
+    const self = this;
+    let worker = null;
+    try {
+      worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'application/javascript' })));
+    } catch (err) {
+      return false;
+    }
+    this.worker = worker;
+    this.mode = 'worker';
+    worker.onmessage = function (e) { self.onResult(e.data); };
+    worker.onerror = function () { self.failAll('env', ''); };
+    try {
+      await this.request({ type: 'init', code: this.code, id: 0 }, 3000, 'env');
+      this.logNote = '算法运行环境：独立线程';
+      return true;
+    } catch (err) {
+      worker.terminate();
+      this.worker = null;
+      this.mode = null;
+      if (err instanceof AlgorithmError && err.kind === 'env') return false;
+      throw err;   // 是学生代码本身的语法错误/函数名错误，直接上报
+    }
+  }
+
+  /* 方式 2：加载隔离沙箱 iframe，再在 iframe 里启动 Worker */
+  async tryBridge() {
+    const self = this;
+    const token = 'ab' + (AlgoSandbox.seq = (AlgoSandbox.seq || 0) + 1);
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.style.display = 'none';
+    this.bridge = frame;
+    this.token = token;
+    this.bridgeReady = false;
+    this.onBridge = function (e) {
+      const m = e.data;
+      if (!m || typeof m !== 'object') return;
+      if (m.type === 'hello') { if (self.helloResolve) self.helloResolve(); return; }
+      if (m.type === 'ready') { self.bridgeNoWorker = (m.worker === false); if (self.readyResolve) self.readyResolve(); return; }
+      if (m.t !== token) return;
+      self.onResult(m);
+    };
+    window.addEventListener('message', this.onBridge);
+    const hello = new Promise(function (resolve, reject) {
+      self.helloResolve = resolve;
+      setTimeout(function () { reject(new AlgorithmError('env', '')); }, 3000);
+    });
+    document.body.appendChild(frame);
+    frame.src = 'data:text/html;charset=utf-8,' + encodeURIComponent(IFRAME_DOC);
+    try {
+      await hello;
+      this.mode = 'bridge';
+      const ready = new Promise(function (resolve, reject) {
+        self.readyResolve = resolve;
+        setTimeout(function () { reject(new AlgorithmError('env', '')); }, 4000);
+      });
+      this.postToBridge({ type: 'src', src: WORKER_SRC, id: -1 });
+      await ready;
+      await this.request({ type: 'init', code: this.code, id: 0 }, 5000, 'env');
+    } catch (err) {
+      this.removeBridge();
+      if (err instanceof AlgorithmError && err.kind === 'env') return false;
+      throw err;
+    }
+    this.mode = 'bridge';
+    this.broken = false;
+    this.logNote = this.bridgeNoWorker
+      ? '算法运行环境：隔离容器（无独立线程，死循环保护受限）'
+      : '算法运行环境：隔离容器 + 独立线程';
+    return true;
+  }
+
+  removeBridge() {
+    if (this.onBridge) { window.removeEventListener('message', this.onBridge); this.onBridge = null; }
+    if (this.bridge && this.bridge.parentNode) this.bridge.parentNode.removeChild(this.bridge);
+    this.bridge = null;
+    this.mode = null;
+  }
+
+  /* 方式 3：主线程直接执行（最后兜底） */
+  initInline() {
+    const self = this;
+    let candidate;
+    try {
+      const factory = new Function('state', this.code + '\n;return (typeof getNextDirection === "function") ? getNextDirection : null;');
+      candidate = factory(null);
+    } catch (err) {
+      if (err && err.name === 'EvalError') throw new AlgorithmError('env', ENV_TEXT);
+      throw new AlgorithmError('compile', describeErr(err));
+    }
+    if (typeof candidate !== 'function') throw new AlgorithmError('notfound', NOTFOUND_TEXT);
+    this.inlineFn = candidate;
+    this.mode = 'inline';
+    this.logNote = '算法运行环境：兼容模式（主线程执行，死循环保护受限）';
+  }
+
+  /* Worker / iframe 返回的结果统一在这里处理 */
+  onResult(msg) {
+    if (msg.type === 'ready') return;
+    const item = this.pending.get(msg.id);
+    if (!item) return;
+    clearTimeout(item.timer);
+    this.pending.delete(msg.id);
+    if (msg.ok) item.resolve(msg.dir);
+    else if (msg.kind === 'notfound') item.reject(new AlgorithmError('notfound', NOTFOUND_TEXT));
+    else item.reject(new AlgorithmError(msg.kind, msg.error));
+  }
+
+  /* 线程崩溃或被安全策略拦截：让所有等待中的调用失败 */
+  failAll(kind, message) {
+    const err = new AlgorithmError(kind, message);
+    for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(err); }
+    this.pending.clear();
+    this.broken = true;
+  }
+
+  postToBridge(msg) {
+    msg.t = this.token;
+    this.bridge.contentWindow.postMessage(msg, '*');
+  }
+
+  /* 发出一次调用并等待结果；timeoutKind 指定超时时报哪一类错误 */
+  request(msg, timeoutMs, timeoutKind) {
+    const self = this;
+    const wait = timeoutMs || CONFIG.STEP_TIMEOUT_MS;
+    return new Promise(function (resolve, reject) {
+      const timer = setTimeout(function () {
+        self.pending.delete(msg.id);
+        self.broken = true;
+        if (self.mode === 'bridge') self.postToBridge({ type: 'stop', id: -1 });
+        else if (self.worker) { self.worker.terminate(); self.worker = null; }
+        reject(timeoutKind === 'env'
+          ? new AlgorithmError('env', ENV_TEXT)
+          : new AlgorithmError('timeout', '单步决策超过 ' + CONFIG.STEP_TIMEOUT_MS + 'ms，算法里可能有死循环。'));
+      }, wait);
+      self.pending.set(msg.id, { resolve: resolve, reject: reject, timer: timer });
+      if (self.mode === 'bridge') self.postToBridge(msg);
+      else self.worker.postMessage(msg);
+    });
+  }
+
+  /* 调用学生算法：返回方向字符串；任何异常都以 AlgorithmError 抛出 */
+  call(state) {
+    const self = this;
+    if (this.mode === 'worker' || this.mode === 'bridge') {
+      if (this.broken) return Promise.reject(new AlgorithmError('timeout', '算法线程已停止（上一次调用超时或崩溃）。'));
+      const id = this.nextId++;
+      return this.request({ type: 'call', id: id, state: state }).then(function (dir) {
+        return self.validate(dir);
+      });
+    }
+    return new Promise(function (resolve, reject) {
+      setTimeout(function () {
+        try {
+          resolve(self.validate(self.inlineFn(deepFreeze(state))));
+        } catch (err) {
+          reject(err instanceof AlgorithmError ? err : new AlgorithmError('runtime', describeErr(err)));
+        }
+      }, 0);
+    });
+  }
+
+  validate(dir) {
+    if (typeof dir !== 'string' || !DIR_VEC.hasOwnProperty(dir)) {
+      const shown = typeof dir === 'string' ? '"' + dir + '"' : String(dir);
+      throw new AlgorithmError('invalid', 'getNextDirection 必须返回 "up" / "down" / "left" / "right" 之一，实际返回：' + shown);
+    }
+    return dir;
+  }
+
+  dispose() {
+    for (const item of this.pending.values()) clearTimeout(item.timer);
+    this.pending.clear();
+    if (this.worker) { this.worker.terminate(); this.worker = null; }
+    this.removeBridge();
+    this.mode = null;
+  }
+}
+function describeErr(err) {
+  if (!err) return '未知错误';
+  return (err.name ? err.name + ': ' : '') + (err.message ? err.message : String(err));
+}
+
+/* =====================================================================
+   画布渲染
+   ===================================================================== */
+const view = {
+  canvas: $('gameCanvas'), ctx: null, cell: 33, dpr: 1,
+  engine: null, prev: new Map(), stepAt: 0, intervalMs: 120, popups: [], anim: true,
+
+  init: function () {
+    this.ctx = this.canvas.getContext('2d');
+    this.resize();
+    const self = this;
+    window.addEventListener('resize', function () { self.resize(); });
+    (function loop() { self.draw(performance.now()); requestAnimationFrame(loop); })();
+  },
+
+  resize: function () {
+    const wrap = this.canvas.parentElement;
+    const avail = wrap.clientWidth - 24;
+    this.cell = Math.max(16, Math.min(44, Math.floor(avail / CONFIG.COLS)));
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = this.cell * CONFIG.COLS, h = this.cell * CONFIG.ROWS;
+    this.canvas.style.width = w + 'px';
+    this.canvas.style.height = h + 'px';
+    this.canvas.width = Math.round(w * this.dpr);
+    this.canvas.height = Math.round(h * this.dpr);
+  },
+
+  setEngine: function (engine) {
+    this.engine = engine;
+    this.prev = new Map();
+    this.popups = [];
+    updateStatus(engine);
+  },
+
+  /* 每步之前记录旧位置，用于平滑移动动画 */
+  beforeStep: function (engine, intervalMs) {
+    this.prev.set('p', { x: engine.pacman.x, y: engine.pacman.y });
+    engine.ghosts.forEach(function (g, i) { this.prev.set('g' + i, { x: g.x, y: g.y }); }, this);
+    this.stepAt = performance.now();
+    this.intervalMs = intervalMs || 120;
+    this.anim = intervalMs > 0;
+  },
+
+  addPopups: function (events) {
+    const now = performance.now();
+    for (const ev of events) {
+      if (ev.type === 'dot' || ev.type === 'power' || ev.type === 'ghost') {
+        this.popups.push({ x: ev.x, y: ev.y, text: '+' + ev.score, at: now, big: ev.type !== 'dot' });
+      }
+    }
+  },
+
+  pos: function (key, cur) {
+    const old = this.prev.get(key);
+    if (!old || !this.anim || Math.abs(old.x - cur.x) + Math.abs(old.y - cur.y) > 1) return { x: cur.x, y: cur.y };
+    const t = Math.min(1, (performance.now() - this.stepAt) / this.intervalMs);
+    return { x: old.x + (cur.x - old.x) * t, y: old.y + (cur.y - old.y) * t };
+  },
+
+  draw: function (now) {
+    const ctx = this.ctx, s = this.cell;
+    if (!ctx) return;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = '#0b1026';
+    ctx.fillRect(0, 0, s * CONFIG.COLS, s * CONFIG.ROWS);
+
+    // 墙体：先整体填充，再描外轮廓
+    for (let y = 0; y < CONFIG.ROWS; y++) {
+      for (let x = 0; x < CONFIG.COLS; x++) {
+        if (MAP.house[y][x]) ctx.fillStyle = '#161f4d';
+        else if (MAP.walls[y][x]) ctx.fillStyle = '#2a3a8f';
+        else continue;
+        ctx.fillRect(x * s, y * s, s + 0.5, s + 0.5);
+      }
+    }
+    ctx.strokeStyle = '#7d93ff';
+    ctx.lineWidth = Math.max(1.5, s * 0.06);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    const isWall = function (x, y) {
+      return x < 0 || y < 0 || x >= CONFIG.COLS || y >= CONFIG.ROWS || MAP.walls[y][x];
+    };
+    for (let y = 0; y < CONFIG.ROWS; y++) {
+      for (let x = 0; x < CONFIG.COLS; x++) {
+        if (!MAP.walls[y][x]) continue;
+        const L = x * s, T = y * s, R = L + s, B = T + s;
+        if (!isWall(x, y - 1)) { ctx.moveTo(L, T); ctx.lineTo(R, T); }
+        if (!isWall(x, y + 1)) { ctx.moveTo(L, B); ctx.lineTo(R, B); }
+        if (!isWall(x - 1, y)) { ctx.moveTo(L, T); ctx.lineTo(L, B); }
+        if (!isWall(x + 1, y)) { ctx.moveTo(R, T); ctx.lineTo(R, B); }
+      }
+    }
+    ctx.stroke();
+
+    const e = this.engine;
+    if (!e) return;
+
+    // 豆子
+    ctx.fillStyle = '#ffe3b8';
+    for (let y = 0; y < CONFIG.ROWS; y++) {
+      for (let x = 0; x < CONFIG.COLS; x++) {
+        if (e.dotGrid[y][x]) {
+          ctx.beginPath();
+          ctx.arc((x + 0.5) * s, (y + 0.5) * s, s * 0.13, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    // 能量豆（呼吸闪烁）
+    for (let y = 0; y < CONFIG.ROWS; y++) {
+      for (let x = 0; x < CONFIG.COLS; x++) {
+        if (e.powerGrid[y][x]) {
+          const r = s * (0.24 + 0.05 * Math.sin(now / 180));
+          ctx.fillStyle = '#ffa53d';
+          ctx.shadowColor = '#ff8a2a';
+          ctx.shadowBlur = 12;
+          ctx.beginPath();
+          ctx.arc((x + 0.5) * s, (y + 0.5) * s, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+        }
+      }
+    }
+
+    // 幽灵
+    e.ghosts.forEach(function (g, i) {
+      const p = this.pos('g' + i, g);
+      const def = GHOST_DEFS[i];
+      drawGhost(ctx, (p.x + 0.5) * s, (p.y + 0.5) * s, s, def.color, g.direction, g.scared, now, g.type);
+    }, this);
+
+    // 吃豆人
+    const pp = this.pos('p', e.pacman);
+    drawPacman(ctx, (pp.x + 0.5) * s, (pp.y + 0.5) * s, s, e.pacman.direction, now);
+
+    // 得分飘字
+    this.popups = this.popups.filter(function (p) {
+      const age = now - p.at;
+      if (age > 800) return false;
+      ctx.globalAlpha = 1 - age / 800;
+      ctx.fillStyle = p.big ? '#7CFFB2' : '#ffe9a8';
+      ctx.font = 'bold ' + Math.round(s * (p.big ? 0.46 : 0.36)) + 'px Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.text, (p.x + 0.5) * s, (p.y + 0.1) * s - age / 800 * s * 0.8);
+      ctx.globalAlpha = 1;
+      return true;
+    });
+
+    if (e.over) this.drawBanner(e, now);
+  },
+
+  /* 对局结束时的画面提示 */
+  drawBanner: function (e, now) {
+    const ctx = this.ctx, s = this.cell;
+    const text = e.endReason === 'caught' ? '被幽灵 ' + e.caughtBy + ' 抓住了！'
+      : e.endReason === 'clear' ? '通关！全部豆子吃完' : '步数用完';
+    const w = s * CONFIG.COLS, cy = s * CONFIG.ROWS / 2;
+    ctx.fillStyle = 'rgba(11,16,38,0.72)';
+    ctx.fillRect(0, cy - s * 1.1, w, s * 2.2);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = e.endReason === 'caught' ? '#ff7b81' : '#ffe14d';
+    ctx.font = 'bold ' + Math.round(s * 0.8) + 'px "Microsoft YaHei", sans-serif';
+    ctx.fillText(text, w / 2, cy - s * 0.45);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold ' + Math.round(s * 0.55) + 'px Consolas, monospace';
+    ctx.fillText('得分 ' + e.score, w / 2, cy + s * 0.45);
+    ctx.textBaseline = 'alphabetic';
+  }
+};
+
+function drawPacman(ctx, cx, cy, s, direction, now) {
+  const r = s * 0.44;
+  const mouth = 0.1 + 0.3 * Math.abs(Math.sin(now / 110));
+  const ang = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 }[direction] || 0;
+  ctx.fillStyle = '#ffe14d';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, r, ang + mouth, ang - mouth + Math.PI * 2);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawGhost(ctx, cx, cy, s, color, direction, scared, now, label) {
+  const r = s * 0.42;
+  ctx.save();
+  ctx.translate(cx, cy);
+  // 身体
+  ctx.fillStyle = scared ? '#3b55ff' : color;
+  ctx.beginPath();
+  ctx.arc(0, -r * 0.1, r, Math.PI, 0);
+  const bottom = r * 0.85, n = 4, seg = (2 * r) / n, amp = r * 0.2;
+  ctx.lineTo(r, bottom);
+  const phase = Math.floor(now / 140) % 2;
+  for (let i = 1; i <= n; i++) {
+    ctx.lineTo(r - seg * i, bottom - ((i + phase) % 2 === 0 ? amp : 0));
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // 眼睛 / 嘴
+  if (scared) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(-r * 0.36, -r * 0.18, r * 0.14, 0, Math.PI * 2); ctx.arc(r * 0.36, -r * 0.18, r * 0.14, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1, s * 0.06);
+    ctx.beginPath();
+    for (let i = 0; i <= 6; i++) ctx.lineTo(-r * 0.6 + r * 0.2 * i, r * 0.3 + (i % 2 ? -r * 0.1 : r * 0.1));
+    ctx.stroke();
+  } else {
+    const v = DIR_VEC[direction] || [0, 0];
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.36, -r * 0.18, r * 0.2, r * 0.26, 0, 0, Math.PI * 2);
+    ctx.ellipse(r * 0.36, -r * 0.18, r * 0.2, r * 0.26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1f2a5e';
+    ctx.beginPath();
+    ctx.arc(-r * 0.36 + v[0] * r * 0.1, -r * 0.18 + v[1] * r * 0.1, r * 0.12, 0, Math.PI * 2);
+    ctx.arc(r * 0.36 + v[0] * r * 0.1, -r * 0.18 + v[1] * r * 0.1, r * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 类型字母
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.font = 'bold ' + Math.max(10, Math.round(s * 0.3)) + 'px Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, r * 0.42);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+}
+
+/* ---------------- 状态栏 ---------------- */
+function updateStatus(e, label) {
+  $('stGame').textContent = label || (e ? '种子 ' + e.seed : '-');
+  $('stScore').textContent = e ? e.score : 0;
+  $('stStep').textContent = e ? e.stepsLeft : CONFIG.MAX_STEPS;
+  $('stDots').textContent = e ? e.dotsLeft : '-';
+  const n = e ? e.scaredLeft() : 0;
+  $('stScared').textContent = n;
+  $('stScared').className = n > 0 ? 'hot' : '';
+}
+
+/* =====================================================================
+   日志
+   ===================================================================== */
+const logBox = $('logBox');
+const LOG_MAX_LINES = 400;
+function log(text, cls) {
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = text;
+  logBox.appendChild(line);
+  while (logBox.childElementCount > LOG_MAX_LINES) logBox.removeChild(logBox.firstChild);
+  logBox.scrollTop = logBox.scrollHeight;
+}
+$('btnClearLog').onclick = function () { logBox.textContent = ''; log('日志已清空', 'info'); };
+
+/* =====================================================================
+   加载提示 / 弹窗 / 轻提示
+   ===================================================================== */
+function showLoading(text) {
+  $('loadingText').textContent = text || '处理中…';
+  $('loading').classList.remove('hidden');
+}
+function hideLoading() { $('loading').classList.add('hidden'); }
+
+/* 通用弹窗：返回 Promise，true = 点击确定，false = 点击取消或关闭 */
+function showModal(opts) {
+  return new Promise(function (resolve) {
+    const mask = $('modalMask');
+    $('modalIcon').textContent = opts.icon || '';
+    $('modalTitle').textContent = opts.title || '';
+    $('modalBody').innerHTML = opts.html || '';
+    const ok = $('modalOk'), cancel = $('modalCancel');
+    ok.textContent = opts.okText || '确定';
+    cancel.textContent = opts.cancelText || '取消';
+    cancel.classList.toggle('hidden', !opts.cancelText);
+    ok.className = 'btn ' + (opts.danger ? 'btn-danger' : 'btn-primary');
+    mask.classList.remove('hidden');
+    const done = function (val) {
+      mask.classList.add('hidden');
+      ok.onclick = cancel.onclick = mask.onclick = null;
+      resolve(val);
+    };
+    ok.onclick = function () { done(true); };
+    cancel.onclick = function () { done(false); };
+  });
+}
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(function () { el.classList.remove('show'); }, 1800);
+}
+
+/* =====================================================================
+   API 文档文本与"发给 AI 的提示词"
+   ===================================================================== */
+const STATE_FIELDS = [
+  { path: 'pacman', type: 'object', desc: '吃豆人自身信息' },
+  { path: 'pacman.x', type: 'number', desc: '吃豆人所在列（从 0 开始，向右增大）' },
+  { path: 'pacman.y', type: 'number', desc: '吃豆人所在行（从 0 开始，向下增大）' },
+  { path: 'pacman.direction', type: 'string', desc: '上一步请求的方向："up" / "down" / "left" / "right"（撞墙时位置不变，但该字段仍会更新）' },
+  { path: 'ghosts', type: 'array', desc: '3 只幽灵的数组，固定顺序：[0]=A 追击，[1]=B 巡逻，[2]=C 随机' },
+  { path: 'ghosts[i].x', type: 'number', desc: '幽灵所在列' },
+  { path: 'ghosts[i].y', type: 'number', desc: '幽灵所在行' },
+  { path: 'ghosts[i].type', type: 'string', desc: '幽灵类型："A"（追击）/ "B"（巡逻）/ "C"（随机）' },
+  { path: 'ghosts[i].scared', type: 'boolean', desc: '是否处于能量豆眩晕状态；为 true 时碰到它可以吃掉（+200），否则碰到它会直接输' },
+  { path: 'dots', type: 'array', desc: '剩余普通豆子的位置列表，每一项是 {x, y}' },
+  { path: 'powerDots', type: 'array', desc: '剩余能量豆的位置列表，每一项是 {x, y}' },
+  { path: 'walls', type: 'boolean[][]', desc: '墙体二维数组 walls[y][x]：true 为墙，false 为可通行。地图固定为 21 列 × 19 行' },
+  { path: 'game.score', type: 'number', desc: '当前分数' },
+  { path: 'game.stepsLeft', type: 'number', desc: '剩余步数，为 0 时对局结束' }
+];
+
+const FUNCTION_TEMPLATE = [
+  'function getNextDirection(state) {',
+  '    // 在这里编写你的策略逻辑',
+  '    // 返回值只能是字符串："up" / "down" / "left" / "right"',
+  '    // state 是平台提供的只读感知数据，字段说明见上方文档',
+  '    return "left"; // 请替换成你的决策',
+  '}'
+].join('\n');
+
+function buildApiDocText() {
+  const lines = ['【学生算法规范】', '只需实现一个函数：getNextDirection(state)，返回 "up" / "down" / "left" / "right" 之一。', '', 'state 字段说明：'];
+  STATE_FIELDS.forEach(function (f) { lines.push('- ' + f.path + '（' + f.type + '）：' + f.desc); });
+  lines.push('', '【函数模板】', FUNCTION_TEMPLATE, '', '【限制】', '1. 只能读取 state，不能修改游戏、幽灵或地图。', '2. 不要使用任何外部库、网络请求或浏览器对象，只能用纯 JavaScript（Math 可用）。', '3. 每一步必须返回四个方向字符串之一；撞墙会让吃豆人原地不动并浪费 1 步。');
+  return lines.join('\n');
+}
+
+const DESC_PLACEHOLDER = '【请在这里用一两句话写出你的想法，例如：尽量远离幽灵，幽灵靠近时优先去吃能量豆】';
+
+/* =====================================================================
+   选项组合：不会设计算法的同学，用滑块、下拉框、复选框拼出一套算法设定
+   （g：所属分组 A 目标偏好 / B 风险态度 / C 路径风格 / D 条件触发规则）
+   ===================================================================== */
+const GROUP_TITLES = { A: 'A. 目标偏好', B: 'B. 风险态度', C: 'C. 路径风格', D: 'D. 条件触发规则（可多选，按列出顺序决定优先级）' };
+
+/* 滑块：1～5，lo / hi 是两端含义 */
+const OPT_SLIDERS = [
+  { key: 'dot', g: 'A', label: '普通豆子吸引力', lo: '只有顺路才吃，不主动去找豆子', hi: '优先去找豆子，愿意绕较长的路线去吃零散豆子' },
+  { key: 'power', g: 'A', label: '能量豆优先级', lo: '和普通豆子同等看待', hi: '只要地图上还有能量豆，就优先规划路线去获取' },
+  { key: 'hunt', g: 'A', label: '反杀意愿（追击被眩晕的幽灵）', lo: '眩晕的幽灵也躲开，绝不靠近', hi: '能量豆生效期间，主动靠近眩晕幽灵去吃掉它拿分' },
+  { key: 'explore', g: 'A', label: '探索意愿', lo: '只在已经去过的、豆子密集的区域活动', hi: '主动去还没去过的地图区域，寻找遗漏的豆子' },
+  { key: 'cleanup', g: 'A', label: '扫尾强迫症', lo: '剩下少量豆子可以放弃，优先保命', hi: '剩余豆子很少时，愿意冒险去清理偏僻角落里残留的豆子' },
+  { key: 'alert', g: 'B', label: '警觉距离（格）', unit: '格', lo: '幽灵贴脸才开始躲避（很大胆）', hi: '幽灵还很远就开始避让（很谨慎）' },
+  { key: 'wall', g: 'C', label: '靠墙偏好', lo: '偏好开阔通道的中间走', hi: '只要合法，就尽量贴着墙体移动' },
+  { key: 'detour', g: 'C', label: '绕路容忍度', lo: '不愿意为目标多走格子，需要绕路就放弃', hi: '可以接受较长的绕行距离来换取目标' }
+];
+
+/* 下拉框：每项是 [取值, 显示文字, 给 AI 的完整说明] */
+const OPT_SELECTS = [
+  { key: 'escapeTarget', g: 'B', label: '逃跑目标距离', opts: [
+    ['far', '拉开很远', '触发逃跑后一直跑，直到幽灵超出警觉范围'],
+    ['near', '保持 1～2 格', '触发逃跑后拉开一点距离，安全后继续吃豆'],
+    ['min', '不贴脸就行', '只要不撞上幽灵，就在附近继续行动']] },
+  { key: 'escapeRoute', g: 'B', label: '逃跑路线偏好', opts: [
+    ['wall', '贴墙绕跑', '沿墙体移动，减少被多个方向的幽灵包夹的概率'],
+    ['straight', '直线拉开', '直接朝远离幽灵的方向直线移动'],
+    ['corner', '钻最近死角', '就近躲进墙体凹口或角落，等幽灵离开']] },
+  { key: 'surrounded', g: 'B', label: '被包围时的行为', opts: [
+    ['wait', '原地等待', '停在原地，等幽灵的路线错开'],
+    ['break', '硬突围', '选择离自己最近、威胁最低的缝隙冲出去'],
+    ['corner', '躲进角落', '优先移动到附近的角落固守']] },
+  { key: 'hidden', g: 'B', label: '视野外幽灵风险（远处未知威胁是否保守）', opts: [
+    ['off', '关闭', '只避让视线内可见的幽灵，被墙挡住看不见的幽灵不影响路线'],
+    ['on', '开启', '即使幽灵被墙挡住看不见，只要知道它在地图的某个区域，就降低向那个方向前进的意愿']] },
+  { key: 'path', g: 'C', label: '基础路径策略（整体路线基调）', opts: [
+    ['short', '最短路径吃豆', '总是选择到最近豆子代价最低的路线'],
+    ['sweep', '沿墙扫荡', '优先沿着墙体一圈一圈清扫豆子'],
+    ['loop', '绕大圈搜刮', '大范围环形移动，尽量不重复走同一片区域']] },
+  { key: 'junction', g: 'C', label: '岔路选择倾向（走到十字路口有多条通路时）', opts: [
+    ['straight', '直走优先', '没有更强的目标时，保持当前方向'],
+    ['turn', '爱转弯', '愿意切换方向去新的区域'],
+    ['dense', '豆子密度优先', '走向豆子数量更多的那条分支']] }
+];
+
+/* 复选框：触发条件 + 对应行为，列出顺序即优先级 */
+const OPT_RULES = [
+  { key: 'power', title: '能量豆出现时优先前往', desc: '地图上还有没被吃掉的能量豆时，提高能量豆目标的权重' },
+  { key: 'flee2', title: '2 格内可见幽灵立刻撤退', desc: '幽灵距离 ≤2 格且中间没有墙遮挡时，立刻放弃当前目标，进入逃跑逻辑' },
+  { key: 'resume', title: '幽灵离开视野后恢复原有计划', desc: '之前因为避让幽灵改变了路线，等幽灵看不见之后，回到原来正在执行的吃豆路线' },
+  { key: 'cleanup', title: '豆子数量少时优先清理角落', desc: '地图剩余豆子少于设定阈值时，提高偏僻位置豆子的权重' },
+  { key: 'push', title: '安全时主动向地图另一侧推进', desc: '当前没有幽灵威胁时，主动往自己很少去的半边地图移动' },
+  { key: 'avoidAdj', title: '宁可绕路，也不从幽灵相邻格子经过', desc: '评估路线时，如果会走到幽灵旁边一格，就换别的路线' },
+  { key: 'leave', title: '眩晕倒计时快结束前提前撤离', desc: '被眩晕的幽灵快要恢复正常时，停止追击，拉开距离' },
+  { key: 'track', title: '被追击之后短期远离该区域', desc: '刚刚被幽灵追赶过，接下来若干步降低这片区域的访问意愿' }
+];
+
+/* 性格预设：一键加载整套参数 */
+const OPT_DEFAULTS = {
+  dot: 3, power: 3, hunt: 3, explore: 3, cleanup: 3,
+  alert: 3, escapeTarget: 'near', escapeRoute: 'straight', surrounded: 'wait', hidden: 'off',
+  path: 'short', junction: 'dense', wall: 3, detour: 3, rules: ['power', 'flee2', 'resume']
+};
+const OPT_PRESETS = [
+  { key: 'aggressive', name: '激进吃货', desc: '高普通豆子吸引力、低警觉、低保守避险，反杀中等',
+    v: { dot: 5, power: 3, hunt: 3, explore: 3, cleanup: 3, alert: 2, escapeTarget: 'min', escapeRoute: 'straight', surrounded: 'break', hidden: 'off', path: 'short', junction: 'dense', wall: 2, detour: 4, rules: ['power', 'track'] } },
+  { key: 'safe', name: '稳健保守', desc: '高警觉、贴墙、低绕路容忍，不主动追幽灵',
+    v: { dot: 3, power: 3, hunt: 1, explore: 2, cleanup: 2, alert: 5, escapeTarget: 'far', escapeRoute: 'wall', surrounded: 'corner', hidden: 'on', path: 'sweep', junction: 'straight', wall: 5, detour: 2, rules: ['flee2', 'avoidAdj', 'track'] } },
+  { key: 'explorer', name: '满场探险家', desc: '高探索意愿、绕大圈搜刮，中等风险偏好',
+    v: { dot: 4, power: 3, hunt: 3, explore: 5, cleanup: 4, alert: 3, escapeTarget: 'near', escapeRoute: 'straight', surrounded: 'wait', hidden: 'off', path: 'loop', junction: 'turn', wall: 2, detour: 5, rules: ['push', 'resume'] } },
+  { key: 'hunter', name: '伏击猎手', desc: '高能量豆优先级、高反杀意愿，懂得等眩晕机会',
+    v: { dot: 3, power: 5, hunt: 5, explore: 3, cleanup: 3, alert: 4, escapeTarget: 'near', escapeRoute: 'wall', surrounded: 'wait', hidden: 'on', path: 'short', junction: 'straight', wall: 4, detour: 3, rules: ['power', 'leave', 'resume'] } },
+  { key: 'cleaner', name: '扫尾专家', desc: '高扫尾强迫症、沿墙扫荡，愿意清理残豆',
+    v: { dot: 4, power: 3, hunt: 2, explore: 4, cleanup: 5, alert: 3, escapeTarget: 'near', escapeRoute: 'wall', surrounded: 'corner', hidden: 'on', path: 'sweep', junction: 'dense', wall: 4, detour: 4, rules: ['cleanup', 'resume', 'track'] } }
+];
+
+/* 当前选中的选项（保存在草稿里） */
+let optState = JSON.parse(JSON.stringify(OPT_DEFAULTS));
+let optPreset = '';      // 当前使用的性格预设名，手动改过选项后标注"已微调"
+let descMode = 'options'; // 第一步的填写方式：'options' 选项组合 | 'text' 自己写
+const LEVEL_WORDS = ['很低', '偏低', '中等', '偏高', '很高'];
+
+function sliderText(def, n) {
+  if (n <= 1) return n + '/5（' + LEVEL_WORDS[0] + '）：' + def.lo;
+  if (n >= 5) return n + '/5（' + LEVEL_WORDS[4] + '）：' + def.hi;
+  return n + '/5（' + LEVEL_WORDS[n - 1] + '），介于两者之间：1 = ' + def.lo + '；5 = ' + def.hi;
+}
+function selectText(def, val) {
+  for (const o of def.opts) { if (o[0] === val) return o[1] + '：' + o[2]; }
+  return '';
+}
+
+/* 把当前选项翻译成一段自然语言算法设定 */
+function buildOptionsText(supplement) {
+  const byGroup = { A: [], B: [], C: [] };
+  OPT_SLIDERS.forEach(function (d) { byGroup[d.g].push(d.label + '：' + (d.key === 'alert' ? optState[d.key] + ' 格（' + LEVEL_WORDS[optState[d.key] - 1] + '）' : sliderText(d, optState[d.key]))); });
+  OPT_SELECTS.forEach(function (d) { byGroup[d.g].push(d.label + '：' + selectText(d, optState[d.key])); });
+  if (optState.alert) {
+    byGroup.B.push('警觉距离的判定方式：任意一只未眩晕的幽灵进入 ' + optState.alert +
+      ' 格以内（按最少步数计算，且中间没有墙遮挡）时，开始避险评估。');
+  }
+  const lines = ['【我的算法设定】（由我选择的选项组合生成）'];
+  if (optPreset) lines.push('性格预设：' + optPreset + '。下面的每一项是最终生效的设定');
+  ['A', 'B', 'C'].forEach(function (g) {
+    lines.push('', '【' + GROUP_TITLES[g].replace(/^[ABC]\. /, '') + '】');
+    byGroup[g].forEach(function (t, i) { lines.push((i + 1) + '. ' + t); });
+  });
+  lines.push('', '【条件触发规则】（编号越小优先级越高，前面的规则优先于后面的规则）');
+  if (optState.rules.length === 0) lines.push('（没有勾选额外的规则）');
+  else optState.rules.forEach(function (k, i) {
+    const r = OPT_RULES.find(function (x) { return x.key === k; });
+    if (r) lines.push((i + 1) + '. ' + r.title + '：' + r.desc);
+  });
+  if (supplement && supplement.trim()) lines.push('', '【我的补充要求】', supplement.trim());
+  return lines.join('\n');
+}
+
+/* "学生填写区"的文字：带开始/结束标记，方便以后只替换这一块 */
+const STUDENT_BEGIN = '===== 学生填写区 开始（每次调整算法，只改这一块）=====';
+const STUDENT_END = '===== 学生填写区 结束 =====';
+function buildStudentSection() {
+  let body;
+  if (descMode === 'text') body = $('algoDesc').value.trim() || DESC_PLACEHOLDER;
+  else body = buildOptionsText($('algoSupplement').value);
+  return STUDENT_BEGIN + '\n' + body + '\n' + STUDENT_END;
+}
+
+/* 写在提示词里的写法提示，帮助学生理解可以描述什么 */
+const DESC_EXAMPLES = [
+  '尽量远离幽灵，安全第一，永远不要主动靠近幽灵',
+  '幽灵离我只有两格以内的时候，马上朝远离它的方向走',
+  '优先去吃能量豆，吃到能量豆后立刻反过来追最近的眩晕幽灵',
+  '先吃普通豆子，等幽灵靠近了再去吃能量豆',
+  '沿着地图外圈跑，被追的时候再换路线'
+];
+
+/* 发给 AI 的提示词：最上方是学生填写区，其后是固定说明 */
+function buildAiPrompt() {
+  const line = '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━';
+  const fixed = [
+    '【得分与规则】',
+    '普通豆子 +10；能量豆 +50；吃掉眩晕幽灵 +200；被未眩晕的幽灵抓到本局立即结束；每局最多 300 步；能量豆让全部幽灵眩晕 15 步。',
+    '幽灵和吃豆人每一步同时各走一格，碰撞判定是走到同一格。',
+    '',
+    '【幽灵策略（固定，不可修改）】',
+    GHOST_DEFS.map(function (g) { return '- 幽灵 ' + g.type + '：' + g.desc; }).join('\n'),
+    '',
+    '【地图】共 21 列 × 19 行。# 是墙，. 是普通豆子，o 是能量豆，P 是吃豆人出生点，G 是幽灵屋，- 是幽灵屋门（幽灵屋和门对吃豆人来说等同于墙）。',
+    RAW_MAP.join('\n'),
+    '',
+    '【state 字段】',
+    STATE_FIELDS.map(function (f) { return '- ' + f.path + '（' + f.type + '）：' + f.desc; }).join('\n'),
+    '',
+    '【函数模板】',
+    FUNCTION_TEMPLATE,
+    '',
+    '【要求】',
+    '1. 只读取 state，不修改它；不使用任何外部库、网络请求或浏览器对象（Math、数组、对象都可以用）。',
+    '2. 学生描述里没有提到的部分，按"先保证安全、再多吃豆子"的默认思路处理：远离未眩晕的幽灵，不要走进死胡同或被两只幽灵夹住。',
+    '3. 撞墙会原地不动并浪费一步，所以每一步都要返回一个能走通的方向。',
+    '4. 请只输出可以直接粘贴使用的完整 JavaScript 函数代码（用 ```js 代码块包裹），不要输出其他解释。',
+    '',
+    '【实现提示】',
+    '- 幽灵的位置每一步都能从 state.ghosts 读到。"可见/无墙遮挡"需要你自己根据 state.walls 判断，例如两点之间的直线没有经过墙，或者两点之间的最短步数等于曼哈顿距离。',
+    '- "去过的区域"、"被追击过"、"吃能量豆后过了几步"这类历史信息，state 里没有，需要你在函数外面自己定义变量来记录；这些变量在同一步对局内每一步之间会保留。',
+    '- 能量豆的眩晕固定持续 15 步，你可以自己计数来实现在眩晕结束前撤离。',
+    '- 你可以用广度优先搜索（BFS）计算最短步数和路线，请保证每一步的运算量足够小，单步必须在 1 秒内算完。'
+  ].join('\n');
+  return [
+    '你是一名算法教练，正在帮助一名中学生为"AI 吃豆人算法战斗平台"编写吃豆人的决策算法。',
+    '下面这份提示词分成两部分：第一部分是学生写的算法设定，第二部分是平台的固定规则说明。',
+    '请重点按照"学生填写区"里的想法来设计策略，并严格遵守"固定说明"里的所有规则。学生只需实现 getNextDirection 函数，返回值只能是 "up"、"down"、"left"、"right" 四个字符串之一。',
+    '以后我可能只发来一段以"学生填写区 开始"开头、"学生填写区 结束"结尾的新内容，那表示我调整了算法设定，请根据新的设定重新输出完整的函数代码。',
+    '',
+    line,
+    '【第一部分：学生填写区】  ← 只有这一块需要学生填写',
+    line,
+    buildStudentSection(),
+    line,
+    '',
+    line,
+    '【第二部分：固定说明】  ← 学生请不要修改下面的任何内容',
+    line,
+    fixed,
+    line
+  ].join('\n');
+}
+
+/* ---------------- 复制到剪贴板（含旧浏览器降级方案）---------------- */
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (err) { /* 继续尝试降级方案 */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (err) {
+    return false;
+  }
+}
+async function copyWithToast(text, okMsg) {
+  const ok = await copyText(text);
+  if (ok) { toast(okMsg); return; }
+  // 浏览器拦截剪贴板时的兜底：弹出已全选的文本框，让学生手动按 Ctrl+C
+  const randomId = 'manualCopyBox';
+  const closed = showModal({
+    icon: '📋', title: '请手动复制', okText: '我已复制', cancelText: '关闭',
+    html: '<p style="margin:0 0 8px">浏览器没有允许自动复制。下面的内容已经全选，按 <b>Ctrl + C</b>（Mac 按 ⌘ + C）即可复制。</p>' +
+      '<textarea id="' + randomId + '" readonly style="width:100%;height:260px;font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-radius:8px;padding:8px"></textarea>'
+  });
+  // 弹窗已经同步显示，此时立即填入并全选文本，再等待学生关闭弹窗
+  const box = $(randomId);
+  if (box) { box.value = text; box.focus(); box.select(); }
+  await closed;
+}
+
+/* 学生填写区是否为空（两种填写方式都考虑） */
+function studentPartEmpty() {
+  if (descMode === 'text') return !$('algoDesc').value.trim();
+  return false;   // 选项组合总会生成内容
+}
+/* 学生没有填写时弹窗提醒，返回 true 表示学生选择仍然继续复制 */
+async function confirmEmptyPart() {
+  return showModal({
+    icon: '✏️', title: '先设计一下你的算法', okText: '仍然复制', cancelText: '回去填写',
+    html: '还没有写算法描述。建议先在"第一步"里写一句话，或切换到"用选项组合"选一个性格预设。<br>也可以直接复制，粘贴后自己在"学生填写区"里补上。'
+  });
+}
+
+/* 复制完整提示词（第一次使用时用） */
+async function copyPrompt() {
+  if (studentPartEmpty() && !(await confirmEmptyPart())) return;
+  copyWithToast(buildAiPrompt(), '完整提示词已复制，去粘贴给 AI 大模型吧');
+}
+
+/* 只复制"学生填写区"（之后调整算法时用，发到同一个 AI 对话里） */
+async function copyStudentPart() {
+  if (studentPartEmpty() && !(await confirmEmptyPart())) return;
+  copyWithToast(buildStudentSection(), '"学生填写区"已复制，粘贴到之前和 AI 的对话里即可');
+}
+
+/* =====================================================================
+   排行榜存储
+   ---------------------------------------------------------------------
+   【当前方案】本地 localStorage：数据只保存在本浏览器，换设备看不到。
+
+   【如何改成后端接口版本（实现跨设备榜单）】
+   1. 把上面 CONFIG.USE_BACKEND 改为 true，并把 CONFIG.API_BASE_URL 改成你的接口地址。
+   2. 后端提供两个接口（任意语言/框架均可）：
+      GET  {API_BASE_URL}        -> 返回 JSON 数组 [{ name, score, time }]，按 score 降序
+      POST {API_BASE_URL}        -> 请求体 { name, score }，服务端负责重名校验：
+                                    名称重复时返回 HTTP 409，成功返回 200
+   3. 需要一个静态服务器来托管本页面（如 python -m http.server），
+      并把本文件中的 fetchBoard() / submitToBackend() 里的地址换成真实地址。
+   注意：分数由浏览器端计算，后端榜单如需防作弊，应在服务端用同样的引擎重跑算法。
+   ===================================================================== */
+async function fetchBoard() {
+  if (CONFIG.USE_BACKEND) {
+    const res = await fetch(CONFIG.API_BASE_URL, { method: 'GET' });
+    if (!res.ok) throw new Error('读取排行榜失败：HTTP ' + res.status);
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  }
+  try {
+    const raw = localStorage.getItem(CONFIG.STORAGE_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch (err) {
+    return [];
+  }
+}
+async function saveBoard(list) {
+  if (CONFIG.USE_BACKEND) return; // 后端模式的写入由 submitToBackend() 完成
+  localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(list));
+}
+async function submitToBackend(name, score) {
+  const res = await fetch(CONFIG.API_BASE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, score }) });
+  if (res.status === 409) { const err = new Error('名称已存在'); err.duplicate = true; throw err; }
+  if (!res.ok) throw new Error('提交失败：HTTP ' + res.status);
+}
+function findDuplicate(list, name) {
+  const key = name.toLowerCase();
+  return list.find(function (item) { return String(item.name).toLowerCase() === key; });
+}
+async function renderBoard(highlightName) {
+  const list = await fetchBoard();
+  list.sort(function (a, b) { return b.score - a.score || String(a.time).localeCompare(String(b.time)); });
+  const body = $('boardBody');
+  body.textContent = '';
+  if (list.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 4; td.className = 'empty'; td.textContent = '还没有人上榜，快来提交第一个算法';
+    tr.appendChild(td); body.appendChild(tr);
+    return list;
+  }
+  list.forEach(function (item, i) {
+    const tr = document.createElement('tr');
+    if (i < 3) tr.className = 'top' + (i + 1);
+    if (highlightName && item.name === highlightName) tr.classList.add('fresh');
+    tr.innerHTML = '<td><span class="rank">' + (i + 1) + '</span></td><td></td><td>' + escapeHtml(item.score) + '</td><td>' + escapeHtml(fmtTime(item.time)) + '</td>';
+    tr.children[1].textContent = item.name;
+    body.appendChild(tr);
+  });
+  return list;
+}
+$('boardSource').textContent = CONFIG.USE_BACKEND ? '服务器榜单' : '本机榜单（localStorage）';
+
+$('btnClearBoard').onclick = async function () {
+  const ok = await showModal({
+    icon: '🗑️', title: '清空排行榜？',
+    html: '将删除本浏览器中保存的全部 <b>' + (await fetchBoard()).length + '</b> 条榜单记录，此操作不可恢复。',
+    okText: '确认清空', cancelText: '取消', danger: true
+  });
+  if (!ok) return;
+  if (CONFIG.USE_BACKEND) {
+    toast('后端模式请直接在服务器端清空数据');
+    return;
+  }
+  localStorage.removeItem(CONFIG.STORAGE_KEY);
+  await renderBoard();
+  toast('榜单已清空');
+};
+
+/* =====================================================================
+   对局运行控制
+   ===================================================================== */
+const ui = {
+  name: $('algoName'), code: $('algoCode'), speed: $('speedSel'),
+  run: $('btnRun'), submit: $('btnSubmit'), reset: $('btnReset'), stop: $('btnStop')
+};
+const DEFAULT_CODE = sampleGetNextDirection.toString().replace('function sampleGetNextDirection', 'function getNextDirection');
+const runner = { running: false, cancel: false };
+
+function setBusy(busy) {
+  runner.running = busy;
+  ui.run.disabled = busy; ui.submit.disabled = busy; ui.reset.disabled = busy;
+  $('btnRun2').disabled = busy; $('btnSubmit2').disabled = busy;
+  ui.stop.classList.toggle('hidden', !busy);
+}
+
+/* 去掉 AI 回复里常见的 Markdown 代码块标记 */
+function stripCodeFence(code) {
+  let s = code.trim();
+  const m = s.match(/^```[a-zA-Z]*\s*\n([\s\S]*?)\n?```\s*$/);
+  if (m) s = m[1].trim();
+  else { s = s.replace(/^```[a-zA-Z]*\s*\n/, '').replace(/\n```\s*$/, '').trim(); }
+  return s;
+}
+
+function showAlgorithmError(err) {
+  log('算法错误 [' + err.kind + '] ' + err.message, 'error');
+  const tips = {
+    compile: '请检查括号、引号、分号是否成对完整。',
+    notfound: '函数名必须完全是 getNextDirection，注意大小写。',
+    runtime: '常见原因：数组为空时取 dots[0]、访问不存在的属性、变量未定义。',
+    invalid: '只能返回四个方向字符串之一，注意不要拼错，也不要返回 Promise。',
+    timeout: '请检查 while / for 循环是否一定能结束。',
+    env: '这不是算法本身的问题。部分软件内置的预览窗口会禁止运行动态代码，请改用 Chrome 或 Edge 浏览器直接打开本文件。'
+  };
+  showModal({
+    icon: '❌', title: ERROR_TITLE[err.kind] || '算法错误', okText: '回去修改代码',
+    html: '<p style="margin:0 0 6px">平台已捕获异常并停止对局。</p><p style="margin:0 0 10px;color:#e5484d;font-family:var(--mono);font-size:13px;word-break:break-all">' + escapeHtml(err.message) + '</p><p style="margin:0">提示：' + (tips[err.kind] || '') + '</p>'
+  }).then(function () { setView('design'); });   // 关闭提示后回到算法设计页修改
+}
+
+/* ---------------- 页面切换：design 算法设计 / arena 对局与排行榜 ---------------- */
+function setView(name) {
+  const isArena = name === 'arena';
+  $('view-arena').classList.toggle('hidden', !isArena);
+  $('view-design').classList.toggle('hidden', isArena);
+  document.querySelectorAll('.page-tab').forEach(function (tab) {
+    tab.classList.toggle('active', (tab.getAttribute('data-view') === 'arena') === isArena);
+  });
+  if (isArena) { view.resize(); window.scrollTo(0, 0); }   // 隐藏状态下量不到宽度，显示后重新计算画布尺寸
+  if (location.hash !== '#' + name) {
+    try { history.replaceState(null, '', '#' + name); } catch (err) { location.hash = name; }
+  }
+}
+function viewFromHash() {
+  return location.hash === '#arena' ? 'arena' : 'design';
+}
+window.addEventListener('hashchange', function () { setView(viewFromHash()); });
+
+/**
+ * 运行多局
+ * @param mode 'test' = 单局测试（随机种子），'submit' = 评测 5 局取最高分
+ * @returns 成绩数组；算法出错时返回 null
+ */
+async function runMatches(mode) {
+  const name = ui.name.value.trim();
+  const code = ui.code.value.trim();
+  if (!code) { setView('design'); toast('请先在"算法设计"页粘贴算法代码'); return null; }
+  if (mode === 'submit' && !name) { setView('design'); ui.name.focus(); toast('请先在"算法设计"页输入算法名称'); return null; }
+  if (mode === 'submit' && name.length > 30) { setView('design'); toast('算法名称不能超过 30 个字符'); return null; }
+
+  // 提交前先做重名校验
+  if (mode === 'submit') {
+    const list = await fetchBoard();
+    if (findDuplicate(list, name)) {
+      await showModal({
+        icon: '⚠️', title: '名称已存在', okText: '去改名', cancelText: '取消',
+        html: '排行榜里已经有叫 <b>' + escapeHtml(name) + '</b> 的算法。<br>名称已存在，请更换名字，或者加上版本后缀例如 <code>_v2</code>。'
+      });
+      setView('design');
+      ui.name.focus();
+      return null;
+    }
+  }
+
+  setView('arena');   // 对局在"对局与排行榜"页面上展示
+  const runs = mode === 'submit' ? CONFIG.SUBMIT_RUNS : 1;
+  const seeds = [];
+  for (let i = 0; i < runs; i++) seeds.push(mode === 'submit' ? i + 1 : Math.floor(Math.random() * 90000) + 10000);
+  const ms = parseInt(ui.speed.value, 10);
+  const verbose = ms > 0;
+
+  setBusy(true);
+  runner.cancel = false;
+  const sandbox = new AlgoSandbox(stripCodeFence(code));
+  const results = [];
+  log(mode === 'submit' ? '==== 开始评测：运行 ' + runs + ' 局，取最高分 ====' : '==== 开始运行测试 ====', 'run');
+  showLoading('正在加载算法…');
+  try {
+    await sandbox.init();
+  } catch (err) {
+    hideLoading();
+    showAlgorithmError(err);
+    setBusy(false);
+    sandbox.dispose();
+    return null;
+  }
+  hideLoading();
+  if (sandbox.logNote) log(sandbox.logNote, 'warn');
+
+  try {
+    for (let g = 0; g < runs; g++) {
+      const engine = new GameEngine(seeds[g]);
+      view.setEngine(engine);
+      const label = mode === 'submit' ? (g + 1) + ' / ' + runs : '种子 ' + seeds[g];
+      updateStatus(engine, label);
+      log('—— 第 ' + (g + 1) + '/' + runs + ' 局（随机种子 ' + seeds[g] + '）——', 'run');
+      while (!engine.over && !runner.cancel) {
+        const state = engine.buildState();
+        const dir = await sandbox.call(state);
+        view.beforeStep(engine, ms);
+        const events = engine.step(dir);
+        view.addPopups(events);
+        if (verbose) {
+          const notes = events.map(function (ev) {
+            return ev.type === 'dot' ? '' : ev.type === 'stay' ? ' [撞墙，原地不动]'
+              : ev.type === 'power' ? ' [吃到能量豆 +50，幽灵眩晕！]' : ev.type === 'ghost' ? ' [吃掉眩晕幽灵 ' + ev.ghost + ' +200]'
+              : ev.type === 'caught' ? ' [被幽灵 ' + ev.ghost + ' 抓住]' : '';
+          }).join('');
+          log('第' + String(engine.stepNo).padStart(3, ' ') + '步  决策: ' + dir.padEnd(5) + ' 位置: (' + engine.pacman.x + ',' + engine.pacman.y + ')' + notes +
+            '  | 得分 ' + engine.score + ' | 剩余步数 ' + engine.stepsLeft, 'step');
+        } else if (events.some(function (ev) { return ev.type !== 'dot'; })) {
+          log('第' + engine.stepNo + '步 ' + events.filter(function (ev) { return ev.type !== 'dot'; }).map(function (ev) {
+            return ev.type === 'stay' ? '撞墙' : ev.type === 'power' ? '吃到能量豆 +50' : ev.type === 'ghost' ? '吃掉眩晕幽灵 ' + ev.ghost + ' +200'
+              : ev.type === 'caught' ? '被幽灵 ' + ev.ghost + ' 抓住' : ev.type;
+          }).join('，'), 'warn');
+        }
+        updateStatus(engine, label);
+        if (ms > 0) await sleep(ms);
+        else if (engine.stepNo % 20 === 0) await sleep(0);   // 极速模式：偶尔让出线程刷新画面
+      }
+      results.push({ seed: seeds[g], score: engine.score, steps: engine.stepNo, reason: engine.endReason, caughtBy: engine.caughtBy, ghostsEaten: engine.ghostsEaten, dotsEaten: MAP.totalDots - engine.dotsLeft });
+      if (runner.cancel) break;
+      const last = results[results.length - 1];
+      const endText = last.reason === 'caught' ? '被幽灵 ' + last.caughtBy + ' 抓到，本局提前结束' : END_TEXT[last.reason];
+      log('本局结束：' + endText + '，得分 ' + last.score + '（走了 ' + last.steps + ' 步，吃掉豆子 ' + last.dotsEaten + ' / ' + MAP.totalDots + '）', last.reason === 'caught' ? 'error' : last.reason === 'clear' ? 'ok' : 'warn');
+      updateStatus(engine, label);
+    }
+  } catch (err) {
+    if (!(err instanceof AlgorithmError)) err = new AlgorithmError('runtime', describeErr(err));
+    showAlgorithmError(err);
+    sandbox.dispose();
+    setBusy(false);
+    return null;
+  }
+  sandbox.dispose();
+  setBusy(false);
+  if (runner.cancel) { log('已手动停止', 'warn'); return null; }
+  return results;
+}
+
+ui.stop.onclick = function () { runner.cancel = true; };
+
+/* ---------------- 三个操作按钮 ---------------- */
+ui.run.onclick = async function () {
+  const results = await runMatches('test');
+  if (!results || !results.length) return;
+  const r = results[0];
+  await showModal({
+    icon: r.reason === 'clear' ? '🏆' : r.reason === 'caught' ? '💀' : '⏱️',
+    title: '本局结束', okText: '确定',
+    html: '<div class="big-score">' + r.score + '</div>' +
+      '<table><tr><td>结束原因</td><td>' + END_TEXT[r.reason] + '</td></tr>' +
+      '<tr><td>已走步数</td><td>' + r.steps + ' / ' + CONFIG.MAX_STEPS + '</td></tr>' +
+      '<tr><td>吃掉豆子</td><td>' + r.dotsEaten + ' / ' + MAP.totalDots + '</td></tr>' +
+      '<tr><td>吃掉幽灵</td><td>' + r.ghostsEaten + ' 只</td></tr></table>'
+  });
+};
+
+ui.submit.onclick = async function () {
+  const name = ui.name.value.trim();
+  const results = await runMatches('submit');
+  if (!results || results.length < CONFIG.SUBMIT_RUNS) return;
+  const best = Math.max.apply(null, results.map(function (r) { return r.score; }));
+  const avg = Math.round(results.reduce(function (s, r) { return s + r.score; }, 0) / results.length);
+
+  // 保存榜单
+  try {
+    if (CONFIG.USE_BACKEND) await submitToBackend(name, best);
+    const list = await fetchBoard();
+    if (!CONFIG.USE_BACKEND) {
+      list.push({ name: name, score: best, avg: avg, time: new Date().toISOString() });
+      await saveBoard(list);
+    }
+  } catch (err) {
+    if (err && err.duplicate) {
+      await showModal({
+        icon: '⚠️', title: '名称已存在', okText: '去改名',
+        html: '名称已存在，请更换名字，或者加上版本后缀例如 <code>_v2</code>。'
+      });
+    } else {
+      await showModal({ icon: '❌', title: '提交失败', okText: '确定', html: escapeHtml(describeErr(err)) });
+    }
+    return;
+  }
+  const list = await renderBoard(name);
+  const rank = list.findIndex(function (x) { return x.name === name; }) + 1;
+  log('算法「' + name + '」已提交，最高分 ' + best + '，当前排名第 ' + rank, 'ok');
+  await showModal({
+    icon: '🏆', title: '提交成功', okText: '确定',
+    html: '<div class="big-score">' + best + '</div>' +
+      '<table>' + results.map(function (r, i) { return '<tr><td>第 ' + (i + 1) + ' 局</td><td>' + r.score + '</td></tr>'; }).join('') +
+      '<tr><td><b>5 局平均分</b></td><td><b>' + avg + '</b></td></tr></table>' +
+      '<p style="margin:10px 0 0">算法 <b>' + escapeHtml(name) + '</b> 目前排名第 <b>' + rank + '</b> 名。</p>'
+  });
+};
+
+ui.reset.onclick = async function () {
+  const ok = await showModal({
+    icon: '🧹', title: '确认重置？', okText: '确认重置', cancelText: '取消', danger: true,
+    html: '将清空算法名称，并把代码恢复为示例算法。当前编辑框里的代码会被覆盖，你写的算法描述会保留。'
+  });
+  if (!ok) return;
+  ui.name.value = '';
+  ui.code.value = DEFAULT_CODE;
+  saveDraftNow();
+  logBox.textContent = '';
+  view.setEngine(null);
+  log('已重置为示例算法', 'info');
+};
+
+/* ---------------- 编辑框：Tab 缩进 + 草稿自动保存 ---------------- */
+ui.code.addEventListener('keydown', function (e) {
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const ta = e.target, start = ta.selectionStart, end = ta.selectionEnd;
+    ta.value = ta.value.slice(0, start) + '  ' + ta.value.slice(end);
+    ta.selectionStart = ta.selectionEnd = start + 2;
+  }
+});
+let draftTimer = null;
+function saveDraftNow() {
+  try {
+    localStorage.setItem(CONFIG.DRAFT_KEY, JSON.stringify({
+      name: ui.name.value, code: ui.code.value, desc: $('algoDesc').value,
+      mode: descMode, opts: optState, preset: optPreset, supplement: $('algoSupplement').value,
+      sampleVersion: CONFIG.SAMPLE_VERSION
+    }));
+  } catch (err) { /* 存储不可用时忽略 */ }
+}
+function saveDraft() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraftNow, 400);
+}
+ui.code.addEventListener('input', saveDraft);
+ui.name.addEventListener('input', saveDraft);
+$('algoDesc').addEventListener('input', saveDraft);
+$('algoSupplement').addEventListener('input', saveDraft);
+
+/* =====================================================================
+   第一步面板：性格预设 + 选项组合
+   ===================================================================== */
+function initDescPanel() {
+  // 填写方式切换
+  document.querySelectorAll('.mode-tab').forEach(function (tab) {
+    tab.onclick = function () { setDescMode(tab.getAttribute('data-mode')); };
+  });
+  $('btnToggleOpts').onclick = function () {
+    const first = document.querySelector('.opt-body');
+    const collapsed = !first.classList.contains('hidden');
+    document.querySelectorAll('.opt-body').forEach(function (el) { el.classList.toggle('hidden', collapsed); });
+    this.textContent = collapsed ? '展开选项' : '收起选项';
+  };
+
+  // 性格预设
+  const pc = $('presetChips');
+  OPT_PRESETS.forEach(function (p) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.id = 'preset_' + p.key;
+    b.title = p.desc;
+    b.textContent = p.name;
+    b.onclick = function () {
+      optState = Object.assign({}, OPT_DEFAULTS, p.v, { rules: p.v.rules.slice() });
+      optPreset = p.name;
+      renderOptControls();
+      saveDraft();
+    };
+    pc.appendChild(b);
+  });
+  renderOptControls();
+}
+
+function setDescMode(mode) {
+  descMode = mode;
+  document.querySelectorAll('.mode-tab').forEach(function (tab) {
+    tab.classList.toggle('active', tab.getAttribute('data-mode') === mode);
+  });
+  $('descOptions').classList.toggle('hidden', mode !== 'options');
+  $('descTextWrap').classList.toggle('hidden', mode !== 'text');
+  saveDraft();
+}
+
+/* 按当前 optState 重新渲染所有选项控件 */
+function renderOptControls() {
+  const grid = $('optGrid');
+  grid.textContent = '';
+  ['A', 'B', 'C', 'D'].forEach(function (g) {
+    const box = document.createElement('fieldset');
+    box.className = 'opt-group' + (g === 'D' ? ' span2' : '');
+    const legend = document.createElement('legend');
+    legend.textContent = GROUP_TITLES[g];
+    box.appendChild(legend);
+
+    if (g !== 'D') {
+      OPT_SLIDERS.filter(function (d) { return d.g === g; }).forEach(function (d) {
+        const item = document.createElement('div');
+        item.className = 'opt-item';
+        const line = document.createElement('div');
+        line.className = 'opt-line';
+        const label = document.createElement('label');
+        label.textContent = d.label;
+        const val = document.createElement('span');
+        val.className = 'opt-val';
+        val.textContent = optState[d.key] + (d.unit || '');
+        line.appendChild(label); line.appendChild(val);
+        const range = document.createElement('input');
+        range.type = 'range'; range.min = '1'; range.max = '5'; range.step = '1';
+        range.value = optState[d.key];
+        range.setAttribute('aria-label', d.label);
+        range.oninput = function () {
+          optState[d.key] = parseInt(range.value, 10);
+          val.textContent = optState[d.key] + (d.unit || '');
+          markPreset(); saveDraft();
+        };
+        const hint = document.createElement('div');
+        hint.className = 'opt-hint';
+        hint.textContent = '1 = ' + d.lo + '；5 = ' + d.hi;
+        item.appendChild(line); item.appendChild(range); item.appendChild(hint);
+        box.appendChild(item);
+      });
+      OPT_SELECTS.filter(function (d) { return d.g === g; }).forEach(function (d) {
+        const item = document.createElement('div');
+        item.className = 'opt-item';
+        const line = document.createElement('div');
+        line.className = 'opt-line';
+        const label = document.createElement('label');
+        label.textContent = d.label;
+        line.appendChild(label);
+        const sel = document.createElement('select');
+        sel.setAttribute('aria-label', d.label);
+        d.opts.forEach(function (o) {
+          const op = document.createElement('option');
+          op.value = o[0]; op.textContent = o[1];
+          sel.appendChild(op);
+        });
+        sel.value = optState[d.key];
+        const hint = document.createElement('div');
+        hint.className = 'opt-hint';
+        const showHint = function () { hint.textContent = selectText(d, sel.value); };
+        sel.onchange = function () { optState[d.key] = sel.value; showHint(); markPreset(); saveDraft(); };
+        showHint();
+        item.appendChild(line); item.appendChild(sel); item.appendChild(hint);
+        box.appendChild(item);
+      });
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'opt-checks';
+      OPT_RULES.forEach(function (r) {
+        const label = document.createElement('label');
+        label.className = 'opt-check';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = optState.rules.indexOf(r.key) !== -1;
+        cb.onchange = function () {
+          if (cb.checked) { if (optState.rules.indexOf(r.key) === -1) optState.rules.push(r.key); }
+          else optState.rules = optState.rules.filter(function (k) { return k !== r.key; });
+          markPreset(); saveDraft();
+        };
+        const text = document.createElement('span');
+        const b = document.createElement('b');
+        b.textContent = r.title;
+        const small = document.createElement('small');
+        small.textContent = r.desc;
+        text.appendChild(b); text.appendChild(small);
+        label.appendChild(cb); label.appendChild(text);
+        wrap.appendChild(label);
+      });
+      box.appendChild(wrap);
+    }
+    grid.appendChild(box);
+  });
+  markPreset();
+}
+
+/* 标出当前生效的性格预设；手动改过选项后加"已微调" */
+function markPreset() {
+  let matched = '';
+  OPT_PRESETS.forEach(function (p) {
+    const same = Object.keys(OPT_DEFAULTS).every(function (k) {
+      if (k === 'rules') return JSON.stringify(optState.rules) === JSON.stringify(p.v.rules);
+      return optState[k] === p.v[k];
+    });
+    if (same) matched = p.name;
+    const b = $('preset_' + p.key);
+    if (b) b.classList.toggle('active', same);
+  });
+  optPreset = matched || (optPreset ? optPreset.replace('（已微调）', '') + '（已微调）' : '');
+}
+
+/* =====================================================================
+   初始化
+   ===================================================================== */
+function init() {
+  $('btnCopyApi').onclick = function () { copyWithToast(buildApiDocText(), 'API 文档已复制，可以粘贴给 AI'); };
+  $('btnCopyPrompt').onclick = copyPrompt;
+  $('btnCopyPrompt2').onclick = copyPrompt;
+  $('btnCopyPart').onclick = copyStudentPart;
+  // "对局与排行榜"页面上的两个按钮，与设计页按钮功能相同
+  $('btnRun2').onclick = function () { ui.run.click(); };
+  $('btnSubmit2').onclick = function () { ui.submit.click(); };
+
+  // 恢复草稿或填入示例算法（先恢复，再按恢复的选项渲染第一步面板）
+  let draft = null;
+  try { draft = JSON.parse(localStorage.getItem(CONFIG.DRAFT_KEY) || 'null'); } catch (err) { draft = null; }
+  if (draft && typeof draft.code === 'string' && draft.code.trim()) {
+    ui.name.value = typeof draft.name === 'string' ? draft.name : '';
+    ui.code.value = draft.code;
+    // 旧版本自带的示例算法偏强：如果草稿里还是那份旧示例（从未改动），自动换成新的入门示例
+    if (draft.sampleVersion !== CONFIG.SAMPLE_VERSION && draft.code.indexOf('附近有眩晕幽灵就追它') !== -1) {
+      ui.code.value = DEFAULT_CODE;
+    }
+    if (typeof draft.desc === 'string') $('algoDesc').value = draft.desc;
+    if (draft.opts && typeof draft.opts === 'object') optState = Object.assign({}, OPT_DEFAULTS, draft.opts, { rules: Array.isArray(draft.opts.rules) ? draft.opts.rules : OPT_DEFAULTS.rules });
+    if (typeof draft.preset === 'string') optPreset = draft.preset;
+    if (typeof draft.supplement === 'string') $('algoSupplement').value = draft.supplement;
+    descMode = draft.mode === 'text' ? 'text' : 'options';
+  } else {
+    ui.code.value = DEFAULT_CODE;
+  }
+  initDescPanel();
+  setDescMode(descMode);   // 按恢复的填写方式显示对应面板（不再重复保存草稿）
+
+  // 示例描述：点一下即可填入"算法描述"框
+  const chips = $('descChips');
+  DESC_EXAMPLES.forEach(function (text) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.textContent = text;
+    b.onclick = function () { $('algoDesc').value = text; saveDraft(); $('algoDesc').focus(); };
+    chips.appendChild(b);
+  });
+
+  view.init();
+  setView(viewFromHash());   // 按网址后面的 #design / #arena 决定打开哪个页面，默认是算法设计页
+  view.setEngine(new GameEngine(1));   // 开局前先展示初始局面（豆子、吃豆人、幽灵位置）
+  updateStatus(null);
+  renderBoard();
+  log('平台已就绪。点击【运行测试】观看示例算法对局，或先【复制发给 AI 的提示词】让 AI 帮你写算法。', 'info');
+  setTimeout(hideLoading, 300);
+}
+document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', init) : init();
+})();
+</script>
+</body>
+</html>
